@@ -8,13 +8,13 @@
 
 ## Phase 1: R1 stroke order and direction
 
-- [ ] 1. Refactor scoring into a DOM-free core
+- [x] 1. Refactor scoring into a DOM-free core
   - Files: `app.js` (sections 6–7 reorganised; `ScoringCore` introduced), `sw.js` (CACHE bump).
   - What to do: Move `maskOf`, `starsFor`, and the coverage/overshoot loop into `ScoringCore`, taking (strokes, layout, text, script) and returning plain results. `check()` and `scoreTracing()` become thin glue.
   - Verify: trace "A" and "100" on the phone; stars and percentages match pre-refactor behaviour exactly; resize mid-trace still redraws.
   - _Requirements: R1.4_
 
-- [ ] 2. Seed `STROKE_DATA` + line-space mapper + green start dot
+- [x] 2. Seed `STROKE_DATA` + line-space mapper + green start dot
   - Files: `app.js` (new CONTENT DATA block seeded with the 62 Latin glyphs from `.kiro/specs/trace-learn-v2/reference/stroke-data-latin.js` (A–Z, a–z, 0–9); CONFIGURATION gains `STROKE_TOLERANCE` and `LAYOUT.descenderGap`), `sw.js`.
   - What to do: Add `strokesFor(char)` and the line-space → board mapper. `x` scaled by the glyph width from `measure()`. `y` mapped piecewise: `[0,0.5] -> [top,mid]`, `[0.5,1] -> [mid,base]`, `[1,1.5] -> [base, base+descenderGap]`.
   - Verify: open `#/set/upper/0` (A); the green dot sits at the apex; `#/set/numbers/5` and `#/set/lower/24` (y) show it; `#/set/numbers/42` and Tamil words show none.

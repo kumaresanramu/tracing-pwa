@@ -1,0 +1,36 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "1. Refactor scoring into a DOM-free core": [
+      {
+        "executionId": "cb3cf3a2-d8ab-4d2f-bb9f-64b5af81ef71",
+        "chatSessionId": "sess_98aa4d3f-0b53-46a2-ae02-a1072177bb45",
+        "timestamp": 1796541194323
+      },
+      {
+        "executionId": "cb3cf3a2-d8ab-4d2f-bb9f-64b5af81ef71",
+        "chatSessionId": "sess_98aa4d3f-0b53-46a2-ae02-a1072177bb45",
+        "timestamp": 1796541498018
+      }
+    ],
+    "2. Seed `STROKE_DATA` + line-space mapper + green start dot": [
+      {
+        "executionId": "1c8cdb20-e470-4e5b-85fb-6e36ada1144b",
+        "chatSessionId": "sess_59f8088d-6449-407c-a143-33f60ba4bf7d",
+        "timestamp": 1796541590935
+      },
+      {
+        "executionId": "1c8cdb20-e470-4e5b-85fb-6e36ada1144b",
+        "chatSessionId": "sess_59f8088d-6449-407c-a143-33f60ba4bf7d",
+        "timestamp": 1796541890301
+      }
+    ],
+    "3. Ordered Show-me animation": [
+      {
+        "executionId": "1c8cdb20-e470-4e5b-85fb-6e36ada1144b",
+        "chatSessionId": "sess_59f8088d-6449-407c-a143-33f60ba4bf7d",
+        "timestamp": 1796541911666
+      }
+    ]
+  }
+}

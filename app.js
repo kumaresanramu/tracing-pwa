@@ -913,75 +913,191 @@ function onPointerUp(e) {
 }
 
 /* =====================================================================
- * 7. SCORING — offscreen mask built from the SAME layout as the visible text
+ * 7. SCORING — DOM-free core for mask-based comparison
  * ===================================================================== */
 
-const maskCanvas = document.createElement("canvas");
-maskCanvas.width = maskCanvas.height = SCORING.maskSize;
-const maskCtx = maskCanvas.getContext("2d", { willReadFrequently: true });
+/**
+ * Pure scoring module that computes coverage and overshoot from strokes.
+ * Uses an internal offscreen canvas for mask generation, but returns only
+ * plain data (no DOM references in the public API).
+ */
+const ScoringCore = (() => {
+  // Internal offscreen canvas for mask generation (created lazily)
+  let maskCanvas = null;
+  let maskCtx = null;
 
-/** Draw something onto the (cleared) mask canvas and return its alpha channel. */
-function maskOf(draw) {
-  const S = SCORING.maskSize;
-  maskCtx.setTransform(1, 0, 0, 1, 0, 0);
-  maskCtx.clearRect(0, 0, S, S);
-  draw(maskCtx, S);
-  const data = maskCtx.getImageData(0, 0, S, S).data;
-  const alpha = new Uint8Array(S * S);
-  for (let i = 0; i < alpha.length; i++) alpha[i] = data[i * 4 + 3] > SCORING.alphaCutoff ? 1 : 0;
-  return alpha;
-}
+  function getMaskContext(size) {
+    if (!maskCanvas || maskCanvas.width !== size) {
+      maskCanvas = document.createElement("canvas");
+      maskCanvas.width = maskCanvas.height = size;
+      maskCtx = maskCanvas.getContext("2d", { willReadFrequently: true });
+    } else {
+      maskCtx.setTransform(1, 0, 0, 1, 0, 0);
+    }
+    maskCtx.clearRect(0, 0, size, size);
+    return maskCtx;
+  }
+
+  /** Draw something onto a mask canvas and return its alpha channel as Uint8Array. */
+  function maskFrom(draw, size) {
+    const ctx = getMaskContext(size);
+    draw(ctx, size);
+    const data = ctx.getImageData(0, 0, size, size).data;
+    const alpha = new Uint8Array(size * size);
+    const cutoff = SCORING.alphaCutoff;
+    for (let i = 0; i < alpha.length; i++) {
+      alpha[i] = data[i * 4 + 3] > cutoff ? 1 : 0;
+    }
+    return alpha;
+  }
+
+  /** Draw a stroke path (same algorithm as the visible canvas). */
+  function strokePathMask(ctx, points, size, width) {
+    ctx.strokeStyle = "#000";
+    ctx.fillStyle = "#000";
+    ctx.lineWidth = width;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    const P = (p) => [p.x * size, p.y * size];
+
+    if (points.length === 1) {
+      const [x, y] = P(points[0]);
+      ctx.beginPath();
+      ctx.arc(x, y, width / 2, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    ctx.beginPath();
+    let [x0, y0] = P(points[0]);
+    ctx.moveTo(x0, y0);
+
+    for (let i = 1; i < points.length - 1; i++) {
+      const [x1, y1] = P(points[i]);
+      const [x2, y2] = P(points[i + 1]);
+      ctx.quadraticCurveTo(x1, y1, (x1 + x2) / 2, (y1 + y2) / 2);
+    }
+
+    const [xn, yn] = P(points[points.length - 1]);
+    ctx.lineTo(xn, yn);
+    ctx.stroke();
+  }
+
+  // ----- Public API -----
+
+  /** Create mask from strokes (child's ink). */
+  function maskStrokes(strokes, size, brushWidth) {
+    return maskFrom((ctx) => {
+      for (const s of strokes) strokePathMask(ctx, s.points, size, brushWidth);
+    }, size);
+  }
+
+  /** Create mask from the text glyph (what the child should trace). */
+  function maskGlyph(text, layout) {
+    const size = layout.size;
+    return maskFrom((ctx) => {
+      ctx.font = layout.font;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.direction = "ltr";
+      ctx.fillStyle = "#000";
+      ctx.fillText(text, layout.x, layout.y);
+    }, size);
+  }
+
+  /** Create mask from glyph plus stroke (ink inside this is NOT overshoot). */
+  function maskAllowed(text, layout) {
+    const size = layout.size;
+    return maskFrom((ctx) => {
+      ctx.font = layout.font;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.direction = "ltr";
+      ctx.fillStyle = "#000";
+      ctx.strokeStyle = "#000";
+      ctx.lineJoin = "round";
+      ctx.fillText(text, layout.x, layout.y);
+      ctx.lineWidth = layout.brush * SCORING.outsideTolerance;
+      ctx.strokeText(text, layout.x, layout.y);
+    }, size);
+  }
+
+  /** Compare ink masks to compute coverage and overshoot. Returns { coverage, overshoot }. */
+  function compare(inkThin, inkWide, glyph, allowed) {
+    let glyphPx = 0, coveredPx = 0, inkPx = 0, outsidePx = 0;
+
+    for (let i = 0; i < glyph.length; i++) {
+      if (glyph[i]) {
+        glyphPx++;
+        if (inkWide[i]) coveredPx++;
+      }
+      if (inkThin[i]) {
+        inkPx++;
+        if (!allowed[i]) outsidePx++;
+      }
+    }
+
+    if (inkPx < SCORING.minInkPixels || glyphPx === 0) {
+      return { empty: true, coverage: 0, overshoot: 0 };
+    }
+
+    return {
+      empty: false,
+      coverage: coveredPx / glyphPx,
+      overshoot: outsidePx / inkPx,
+    };
+  }
+
+  /** Convert coverage + overshoot into 0–3 stars. */
+  function starsFor(coverage, overshoot) {
+    const levels = [
+      [3, SCORE_THRESHOLDS.three],
+      [2, SCORE_THRESHOLDS.two],
+      [1, SCORE_THRESHOLDS.one],
+    ];
+    for (const [stars, t] of levels) {
+      if (coverage >= t.minCoverage && overshoot <= t.maxOvershoot) return stars;
+    }
+    return 0;
+  }
+
+  return {
+    maskStrokes,
+    maskGlyph,
+    maskAllowed,
+    compare,
+    starsFor,
+  };
+})();
+
+/* ---------- Thin glue: scoreTracing() calls ScoringCore ---------- */
 
 function scoreTracing() {
+  const item = currentItem();
+  const text = item.text;
+  const script = state.set.script;
   const S = SCORING.maskSize;
-  const text = currentItem().text;
-  const L = computeLayout(text, state.set.script, S); // identical proportions to what the child sees
 
-  const setText = (ctx) => {
-    ctx.font = L.font;
-    ctx.textAlign = "left";
-    ctx.textBaseline = "alphabetic";
-    ctx.direction = "ltr";
-    ctx.fillStyle = "#000";
-    ctx.strokeStyle = "#000";
-    ctx.lineJoin = "round";
-  };
+  // Layout at scoring size (identical proportions to what the child sees)
+  const layout = computeLayout(text, script, S);
 
-  // A: the character itself
-  const glyph = maskOf((ctx) => { setText(ctx); ctx.fillText(text, L.x, L.y); });
-  // B: the character grown by a small tolerance (ink here is NOT overshoot)
-  const allowed = maskOf((ctx) => {
-    setText(ctx);
-    ctx.fillText(text, L.x, L.y);
-    ctx.lineWidth = L.brush * SCORING.outsideTolerance;
-    ctx.strokeText(text, L.x, L.y);
-  });
-  // C: the child's ink at its real width, and D: widened for coverage
-  const inkThin = maskOf((ctx) => {
-    for (const s of state.strokes) strokePath(ctx, s.points, S, L.brush, "#000");
-  });
-  const inkWide = maskOf((ctx) => {
-    for (const s of state.strokes) strokePath(ctx, s.points, S, L.brush * SCORING.coverageBrushScale, "#000");
-  });
+  // Create masks using ScoringCore
+  const glyph = ScoringCore.maskGlyph(text, layout);
+  const allowed = ScoringCore.maskAllowed(text, layout);
+  const inkThin = ScoringCore.maskStrokes(state.strokes, S, layout.brush);
+  const inkWide = ScoringCore.maskStrokes(state.strokes, S, layout.brush * SCORING.coverageBrushScale);
 
-  let glyphPx = 0, coveredPx = 0, inkPx = 0, outsidePx = 0;
-  for (let i = 0; i < glyph.length; i++) {
-    if (glyph[i]) { glyphPx++; if (inkWide[i]) coveredPx++; }
-    if (inkThin[i]) { inkPx++; if (!allowed[i]) outsidePx++; }
+  // Compare masks
+  const result = ScoringCore.compare(inkThin, inkWide, glyph, allowed);
+
+  if (result.empty) {
+    return { empty: true, stars: 0, coverage: 0, overshoot: 0 };
   }
 
-  if (inkPx < SCORING.minInkPixels || glyphPx === 0) return { empty: true, stars: 0, coverage: 0, overshoot: 0 };
-  const coverage = coveredPx / glyphPx;
-  const overshoot = outsidePx / inkPx;
-  return { empty: false, coverage, overshoot, stars: starsFor(coverage, overshoot) };
-}
-
-function starsFor(coverage, overshoot) {
-  const levels = [[3, SCORE_THRESHOLDS.three], [2, SCORE_THRESHOLDS.two], [1, SCORE_THRESHOLDS.one]];
-  for (const [stars, t] of levels) {
-    if (coverage >= t.minCoverage && overshoot <= t.maxOvershoot) return stars;
-  }
-  return 0;
+  // Add stars to result
+  result.stars = ScoringCore.starsFor(result.coverage, result.overshoot);
+  return result;
 }
 
 /** Pick a friendly message: what would earn the next star — more coverage or less overshoot? */
