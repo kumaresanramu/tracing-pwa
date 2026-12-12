@@ -494,6 +494,7 @@ const state = {
 const screens = {
   home: $("screen-home"),
   profiles: $("screen-profiles"),
+  parent: $("screen-parent"),
   picker: $("screen-picker"),
   trace: $("screen-trace"),
 };
@@ -525,6 +526,7 @@ function route() {
   stopShowMe();
 
   if (parts[0] === "profiles") return showProfiles();
+  if (parts[0] === "parent") return showParent();
 
   if (parts.length === 0) {
     if (!profilePickedThisLaunch && ensureProfiles().list.length >= 2) {
@@ -614,6 +616,165 @@ function updateSoundButton() {
   const btn = $("btn-sound");
   btn.textContent = settings.sound ? "🔊 Sound on" : "🔈 Sound off";
   btn.setAttribute("aria-pressed", String(settings.sound));
+}
+
+/* ---------- Parent gate & settings ---------- */
+
+const PROFILE_EMOJIS = ["🧒", "👧", "👦", "🦁", "🐼", "🦊", "🐸", "🦄"];
+let gateState = { a: 3, b: 4, input: "", unlocked: false };
+
+function isActivityEnabled(id) {
+  const act = (typeof ACTIVITIES !== "undefined" ? ACTIVITIES : []).find((a) => a.id === id);
+  if (!act) return true;
+  if (settings.activities && id in settings.activities) return !!settings.activities[id];
+  return act.defaultEnabled !== false;
+}
+
+function showParent() {
+  Speech.stop();
+  gateState = {
+    a: 3 + Math.floor(Math.random() * 7),
+    b: 3 + Math.floor(Math.random() * 7),
+    input: "",
+    unlocked: false,
+  };
+  $("parent-gate").hidden = false;
+  $("parent-settings").hidden = true;
+  $("gate-question").textContent = `${gateState.a} + ${gateState.b} = ?`;
+  $("gate-answer").textContent = "_";
+
+  const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "OK"];
+  $("gate-keypad").replaceChildren(
+    ...keys.map((k) => {
+      const cls = k === "OK" ? "gate-key ok" : k === "⌫" ? "gate-key clear" : "gate-key";
+      return el("button", {
+        className: cls,
+        type: "button",
+        onclick: () => {
+          if (k === "⌫") {
+            gateState.input = gateState.input.slice(0, -1);
+          } else if (k === "OK") {
+            if (parseInt(gateState.input, 10) === gateState.a + gateState.b) {
+              gateState.unlocked = true;
+              $("parent-gate").hidden = true;
+              $("parent-settings").hidden = false;
+              renderParentSettings();
+              return;
+            }
+            gateState.input = "";
+            gateState.a = 3 + Math.floor(Math.random() * 7);
+            gateState.b = 3 + Math.floor(Math.random() * 7);
+            $("gate-question").textContent = `${gateState.a} + ${gateState.b} = ?`;
+          } else if (gateState.input.length < 3) {
+            gateState.input += k;
+          }
+          $("gate-answer").textContent = gateState.input || "_";
+        },
+      }, k);
+    })
+  );
+  showScreen("parent");
+}
+
+function renderParentSettings() {
+  const prof = ensureProfiles();
+
+  const soundBtn = $("parent-sound-toggle");
+  soundBtn.textContent = settings.sound ? "🔊 Sound on" : "🔇 Sound off";
+  soundBtn.onclick = () => {
+    settings.sound = !settings.sound;
+    saveSettings();
+    if (!settings.sound) Speech.stop();
+    updateSoundButton();
+    soundBtn.textContent = settings.sound ? "🔊 Sound on" : "🔇 Sound off";
+  };
+
+  $("parent-profiles").replaceChildren(
+    ...prof.list.map((p) =>
+      el("div", { className: "parent-row" }, [
+        el("span", {}, `${p.emoji} ${p.name}${p.id === prof.activeId ? " (active)" : ""}`),
+        el("div", { className: "parent-row-actions" }, [
+          p.id !== prof.activeId ? el("button", {
+            className: "mini-btn",
+            type: "button",
+            onclick: () => {
+              prof.activeId = p.id;
+              saveProfiles();
+              renderParentSettings();
+            },
+          }, "Use") : null,
+          prof.list.length > 1 ? el("button", {
+            className: "mini-btn danger",
+            type: "button",
+            onclick: () => {
+              prof.list = prof.list.filter((x) => x.id !== p.id);
+              delete prof.byProfile[p.id];
+              if (prof.activeId === p.id) prof.activeId = prof.list[0].id;
+              saveProfiles();
+              renderParentSettings();
+            },
+          }, "Remove") : null,
+        ]),
+      ])
+    )
+  );
+
+  const addBtn = $("parent-add-profile");
+  addBtn.hidden = prof.list.length >= 4;
+  addBtn.onclick = () => {
+    if (prof.list.length >= 4) return;
+    const idx = prof.list.length + 1;
+    const id = "p" + Date.now().toString(36);
+    const emoji = PROFILE_EMOJIS[(idx - 1) % PROFILE_EMOJIS.length];
+    prof.list.push({ id, name: `Child ${idx}`, emoji, createdAt: Date.now() });
+    prof.byProfile[id] = createDefaultProfileData();
+    saveProfiles();
+    renderParentSettings();
+  };
+
+  const acts = typeof ACTIVITIES !== "undefined" ? ACTIVITIES : [];
+  $("parent-activities").replaceChildren(
+    ...(acts.length ? acts.map((a) => {
+      const on = isActivityEnabled(a.id);
+      return el("div", { className: "parent-row" }, [
+        el("span", {}, `${a.emoji} ${a.label}`),
+        el("button", {
+          className: "mini-btn",
+          type: "button",
+          "aria-pressed": String(on),
+          onclick: () => {
+            settings.activities = settings.activities || {};
+            settings.activities[a.id] = !on;
+            saveSettings();
+            renderParentSettings();
+          },
+        }, on ? "On" : "Off"),
+      ]);
+    }) : [el("p", { className: "bar-sub" }, "No extra activities registered yet.")])
+  );
+
+  $("parent-reset-list").replaceChildren(
+    ...prof.list.map((p) =>
+      el("div", { className: "parent-row" }, [
+        el("span", {}, `${p.emoji} ${p.name}`),
+        el("button", {
+          className: "mini-btn danger",
+          type: "button",
+          onclick: (e) => {
+            const btn = e.currentTarget;
+            if (btn.dataset.confirm !== "1") {
+              btn.dataset.confirm = "1";
+              btn.textContent = "Tap again to reset";
+              return;
+            }
+            prof.byProfile[p.id] = createDefaultProfileData();
+            saveProfiles();
+            renderParentSettings();
+          },
+        }, "Reset stars"),
+      ])
+    )
+  );
 }
 
 /* ---------- Picker ---------- */
@@ -1669,6 +1830,7 @@ function wireEvents() {
     btn.addEventListener("click", () => goTo("#/"))
   );
   $("btn-profile")?.addEventListener("click", () => navigate("#/profiles"));
+  $("btn-parent")?.addEventListener("click", () => navigate("#/parent"));
   $("btn-sound").addEventListener("click", () => {
     settings.sound = !settings.sound;
     saveSettings();

@@ -37,6 +37,7 @@
       <div class="home-chips">
         <button id="btn-profile" class="chip" type="button" aria-label="Switch child profile">🧒 My tracing</button>
         <button id="btn-sound" class="chip" type="button" aria-pressed="true">🔊 Sound on</button>
+        <button id="btn-parent" class="chip" type="button" aria-label="Parent settings">⚙️ Parents</button>
       </div>
     </header>
 
@@ -60,6 +61,48 @@
       <span class="bar-spacer" aria-hidden="true"></span>
     </header>
     <div id="profile-grid" class="profile-grid"></div>
+  </section>
+
+  <!-- ============================== PARENT ============================== -->
+  <section id="screen-parent" class="screen" hidden aria-labelledby="parent-title">
+    <header class="bar">
+      <button class="icon-btn" type="button" data-action="home" aria-label="Back to home">🏠</button>
+      <div class="bar-title">
+        <h2 id="parent-title">Parents</h2>
+        <p class="bar-sub">Grown-up area</p>
+      </div>
+      <span class="bar-spacer" aria-hidden="true"></span>
+    </header>
+
+    <div id="parent-gate" class="parent-card">
+      <p class="gate-prompt">Solve to enter:</p>
+      <div id="gate-question" class="gate-question">7 + 5 = ?</div>
+      <div id="gate-answer" class="gate-answer" aria-live="polite">_</div>
+      <div id="gate-keypad" class="gate-keypad"></div>
+    </div>
+
+    <div id="parent-settings" class="parent-settings" hidden>
+      <div class="parent-card">
+        <h3>Sound</h3>
+        <button id="parent-sound-toggle" class="chip" type="button">🔊 Sound on</button>
+      </div>
+
+      <div class="parent-card">
+        <h3>Child Profiles (max 4)</h3>
+        <div id="parent-profiles" class="parent-list"></div>
+        <button id="parent-add-profile" class="chip" type="button">+ Add child profile</button>
+      </div>
+
+      <div class="parent-card">
+        <h3>Activities</h3>
+        <div id="parent-activities" class="parent-list"></div>
+      </div>
+
+      <div class="parent-card">
+        <h3>Reset Progress</h3>
+        <div id="parent-reset-list" class="parent-list"></div>
+      </div>
+    </div>
   </section>
 
   <!-- ============================== PICKER ============================== -->
