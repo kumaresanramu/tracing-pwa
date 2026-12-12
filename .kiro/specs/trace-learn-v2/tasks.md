@@ -42,25 +42,25 @@
   - Verify: before updating, earn stars in v1; update; stars appear under the first profile; trace again — new stars accumulate; DevTools → Application → localStorage shows the new key and the untouched old one.
   - _Requirements: R5.1, R5.2, R5.7_
 
-- [ ] 6. Profile picker screen
+- [x] 6. Profile picker screen
   - Files: `index.html` (`#screen-profiles`), `style.css` (avatar tiles ≥56px), `app.js` (route `#/profiles`, launch logic, avatar chip on home), `sw.js`.
   - What to do: Profile picker appears when 2+ profiles exist; single profile goes straight home; switching changes visible stars.
   - Verify: with 2+ profiles the picker appears on launch and picks the right child; with 1 profile it goes straight home; switching profiles changes the visible stars on the home tiles.
   - _Requirements: R5.3_
 
-- [ ] 7. Parent gate + settings screen
+- [x] 7. Parent gate + settings screen
   - Files: `index.html` (`#screen-parent`), `style.css`, `app.js` (route `#/parent`, random sum gate with big keypad, profile management up to 4, activity toggles, reset with confirm, sound toggle), `sw.js`.
   - What to do: Gate requires solving a sum (both operands 3–9) with large numeric keypad (≥48px). Activity toggles hide entries and bounce routes to `#/`. Reset clears only the chosen profile's stars.
   - Verify: a 4-year-old cannot get past the gate by tapping; toggling "Colour by number" off removes it from home; reset clears stars for the chosen profile only.
   - _Requirements: R5.4, R5.5_
 
-- [ ] 8. ACTIVITIES registry + home buttons + toggles
+- [x] 8. ACTIVITIES registry + home buttons + toggles
   - Files: `app.js`, `index.html`, `style.css`, `sw.js`.
   - What to do: Define ACTIVITIES (id, route, label, emoji, defaultEnabled); render home buttons for enabled activities; parent toggles and route guards read it.
   - Verify: toggling an activity hides its home button and its route bounces to `#/`.
   - _Requirements: R5.5, R5.6_
 
-- [ ] 9. Review Latin data and author 12 Tamil vowels
+- [x] 9. Review Latin data and author 12 Tamil vowels
   - Files: `app.js` (hidden `#/author` route with vowel picker, Undo, Preview, Save to localStorage, Copy all JSON; linear 0..1 cap/digit y-mapping; Tamil stroke data removed until verified), `review.html` (all 62 Latin glyphs with numbered strokes and direction arrows), `sw.js`.
   - What to do: Review all 62 Latin glyphs on `review.html` and fix any misaligned strokes. Author அ … ஔ per whole grapheme in `#/author` and paste into `STROKE_DATA`. Requires the parent gate (task 7).
   - Verify: every A–Z, a–z, 0–9 and Tamil vowel trace screen shows a start dot and an ordered animation; spot-check on a real phone: A, a, g, y, S, 3, 7, அ, ஔ all trace well and reach 3 stars when done correctly.
