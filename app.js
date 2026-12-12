@@ -669,6 +669,43 @@ function updateSoundButton() {
 
 const PROFILE_EMOJIS = ["🧒", "👧", "👦", "🦁", "🐼", "🦊", "🐸", "🦄"];
 let gateState = { a: 3, b: 4, input: "", unlocked: false };
+let gateLockTimer = 0;
+
+function getGateLock() {
+  if (!settings.gateLock) settings.gateLock = { fails: 0, lockedUntil: 0 };
+  return settings.gateLock;
+}
+
+function updateGateLockUI() {
+  if (gateLockTimer) { clearInterval(gateLockTimer); gateLockTimer = 0; }
+  const lock = getGateLock();
+  const remaining = Math.ceil((lock.lockedUntil - Date.now()) / 1000);
+  const keypad = $("gate-keypad");
+  const ans = $("gate-answer");
+  if (remaining > 0) {
+    keypad.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+    ans.textContent = `Wait ${remaining}s`;
+    gateLockTimer = setInterval(() => {
+      const left = Math.ceil((lock.lockedUntil - Date.now()) / 1000);
+      if (left <= 0 || screens.parent.hidden) {
+        clearInterval(gateLockTimer);
+        gateLockTimer = 0;
+        if (left <= 0) {
+          lock.fails = 0;
+          lock.lockedUntil = 0;
+          saveSettings();
+          keypad.querySelectorAll("button").forEach((b) => { b.disabled = false; });
+          ans.textContent = gateState.input || "_";
+        }
+      } else {
+        ans.textContent = `Wait ${left}s`;
+      }
+    }, 500);
+    return true;
+  }
+  keypad.querySelectorAll("button").forEach((b) => { b.disabled = false; });
+  return false;
+}
 
 function isActivityEnabled(id) {
   const act = (typeof ACTIVITIES !== "undefined" ? ACTIVITIES : []).find((a) => a.id === id);
@@ -701,17 +738,29 @@ function showParent() {
           if (k === "⌫") {
             gateState.input = gateState.input.slice(0, -1);
           } else if (k === "OK") {
+            const lock = getGateLock();
+            if (lock.lockedUntil > Date.now()) return;
             if (parseInt(gateState.input, 10) === gateState.a + gateState.b) {
+              lock.fails = 0;
+              lock.lockedUntil = 0;
+              saveSettings();
               gateState.unlocked = true;
               $("parent-gate").hidden = true;
               $("parent-settings").hidden = false;
               renderParentSettings();
               return;
             }
+            lock.fails = (lock.fails || 0) + 1;
+            if (lock.fails >= 3) {
+              lock.lockedUntil = Date.now() + 30000;
+              lock.fails = 0;
+            }
+            saveSettings();
             gateState.input = "";
             gateState.a = 3 + Math.floor(Math.random() * 7);
             gateState.b = 3 + Math.floor(Math.random() * 7);
             $("gate-question").textContent = `${gateState.a} + ${gateState.b} = ?`;
+            if (updateGateLockUI()) return;
           } else if (gateState.input.length < 3) {
             gateState.input += k;
           }
@@ -720,6 +769,7 @@ function showParent() {
       }, k);
     })
   );
+  updateGateLockUI();
   showScreen("parent");
 }
 
@@ -1309,7 +1359,14 @@ function showMe() {
   const sd = strokesFor(item.text);
 
   if (reducedMotion) {
-    renderBackground();
+    if (sd && sd.strokes.length > 0) {
+      const layout = state.layout || computeLayout(item.text, state.set.script, state.size);
+      const mapped = mapStrokesToBoard(sd, layout);
+      renderBackground({ ordered: { completedStrokes: mapped.strokes, activePts: null, dot: mapped.strokes[0][0] } });
+    } else {
+      renderBackground({ pulse: 0.75, dashOffset: 0 });
+    }
+    setTimeout(() => { if (!screens.trace.hidden) renderBackground(); }, 1500);
     return;
   }
 
@@ -1890,6 +1947,9 @@ function activeProfileData() {
   const data = ensureProfiles();
   if (!data.byProfile[data.activeId]) {
     data.byProfile[data.activeId] = createDefaultProfileData();
+  }
+  if (!data.byProfile[data.activeId].progress) {
+    data.byProfile[data.activeId].progress = {};
   }
   return data.byProfile[data.activeId];
 }
