@@ -527,6 +527,7 @@ const screens = {
   home: $("screen-home"),
   profiles: $("screen-profiles"),
   parent: $("screen-parent"),
+  review: $("screen-review"),
   picker: $("screen-picker"),
   trace: $("screen-trace"),
 };
@@ -559,6 +560,7 @@ function route() {
 
   if (parts[0] === "profiles") return showProfiles();
   if (parts[0] === "parent") return showParent();
+  if (parts[0] === "review") return showReview();
   if (parts[0] === "author") {
     if (!gateState.unlocked) return navigate("#/parent", { replace: true });
     return showAuthor();
@@ -900,41 +902,126 @@ function renderParentSettings() {
   );
 }
 
-/** Hidden #/author mode: pick a character, trace strokes, undo, preview, save, copy all JSON. */
-function showAuthor() {
-  const vowelSet = CONTENT_SETS.find((s) => s.id === "tamil-vowels") || CONTENT_SETS[0];
-  showTrace(vowelSet, 0);
+function saveAuthorCurrent() {
+  if (!state.strokes || state.strokes.length === 0) return false;
+  const L = state.layout;
+  const strokes = state.strokes.map((s) =>
+    s.points.map((p) => boardToLinePoint(p.x * L.size, p.y * L.size, L))
+  );
+  const authored = store.read(STORAGE_KEYS.authored, {});
+  authored[currentItem().text] = { strokes };
+  store.write(STORAGE_KEYS.authored, authored);
+  renderBackground();
+  return true;
+}
 
-  const buildEntry = () => {
-    const L = state.layout;
-    const strokes = state.strokes.map((s) =>
-      s.points.map((p) => boardToLinePoint(p.x * L.size, p.y * L.size, L))
-    );
-    return { strokes };
-  };
-
-  const saveCurrent = () => {
-    const authored = store.read(STORAGE_KEYS.authored, {});
-    authored[currentItem().text] = buildEntry();
-    store.write(STORAGE_KEYS.authored, authored);
-    renderBackground();
-  };
-
-  $("btn-check").onclick = () => {
-    saveCurrent();
+function onCheckClick() {
+  if (state.authorMode) {
+    if (!saveAuthorCurrent()) {
+      $("fb-msg").textContent = "Trace at least one stroke before saving.";
+      $("fb-detail").textContent = "";
+      $("feedback").hidden = false;
+      return;
+    }
     const authored = store.read(STORAGE_KEYS.authored, {});
     $("fb-msg").textContent = `Saved "${currentItem().text}" (${Object.keys(authored).length} total)`;
     $("fb-detail").replaceChildren(
       el("pre", { style: "user-select:all;white-space:pre-wrap;font-size:0.75rem;text-align:left;max-height:140px;overflow:auto;" },
-        JSON.stringify(authored, null, 2)),
+        JSON.stringify(authored, null, 2))
+    );
+    $("feedback").hidden = false;
+    return;
+  }
+  check();
+}
+
+/** Hidden #/author mode: pick a vowel, trace strokes, undo, preview, delete, copy all JSON. */
+function showAuthor(index = 0) {
+  const vowelSet = CONTENT_SETS.find((s) => s.id === "tamil-vowels") || CONTENT_SETS[0];
+  showTrace(vowelSet, index);
+  state.authorMode = true;
+  const bar = $("author-bar");
+  bar.hidden = false;
+  const authored = store.read(STORAGE_KEYS.authored, {});
+  bar.replaceChildren(
+    ...vowelSet.items.map((it, i) =>
       el("button", {
         className: "mini-btn",
         type: "button",
-        onclick: () => navigator.clipboard?.writeText(JSON.stringify(authored)),
-      }, "Copy all JSON")
-    );
-    $("feedback").hidden = false;
-  };
+        style: i === index ? "outline: 3px solid var(--sky);" : authored[it.text] ? "background: #d8f8e8;" : "",
+        onclick: () => showAuthor(i),
+      }, it.text)
+    ),
+    el("button", { className: "mini-btn", type: "button", onclick: undo }, "Undo"),
+    el("button", { className: "mini-btn", type: "button", onclick: showMe }, "Preview"),
+    el("button", {
+      className: "mini-btn danger",
+      type: "button",
+      onclick: () => {
+        const a = store.read(STORAGE_KEYS.authored, {});
+        delete a[currentItem().text];
+        store.write(STORAGE_KEYS.authored, a);
+        startOver();
+        renderBackground();
+        showAuthor(index);
+      },
+    }, "Delete"),
+    el("button", {
+      className: "mini-btn",
+      type: "button",
+      onclick: () => navigator.clipboard?.writeText(JSON.stringify(store.read(STORAGE_KEYS.authored, {}))),
+    }, "Copy all JSON")
+  );
+}
+
+function showReview() {
+  Speech.stop();
+  const grid = $("review-grid");
+  const chars = [...UPPERCASE, ...LOWERCASE, ..."0123456789"];
+  const S = 140;
+  grid.replaceChildren(
+    ...chars.map((ch) => {
+      const c = el("canvas", { width: S * 2, height: S * 2, style: `width:${S}px;height:${S}px;display:block;margin:0 auto;` });
+      const ctx = c.getContext("2d");
+      ctx.scale(2, 2);
+      const L = computeLayout(ch, "latin", S);
+      for (const [y, col] of [[L.top, COLOURS.guideTop], [L.mid, COLOURS.guideMid], [L.base, COLOURS.guideBase]]) {
+        ctx.strokeStyle = col;
+        ctx.beginPath(); ctx.moveTo(6, y); ctx.lineTo(S - 6, y); ctx.stroke();
+      }
+      ctx.font = L.font;
+      ctx.fillStyle = COLOURS.glyphFill;
+      ctx.fillText(ch, L.x, L.y);
+      const sd = strokesFor(ch);
+      if (sd) {
+        const mapped = mapStrokesToBoard(sd, L);
+        mapped.strokes.forEach((pts, idx) => {
+          const col = COLOURS.strokes[idx % COLOURS.strokes.length];
+          ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 2.5; ctx.lineCap = "round";
+          ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.stroke();
+          if (pts.length >= 2) {
+            const a = pts[pts.length - 2], b = pts[pts.length - 1];
+            const ang = Math.atan2(b.y - a.y, b.x - a.x);
+            ctx.beginPath(); ctx.moveTo(b.x, b.y);
+            ctx.lineTo(b.x - 6 * Math.cos(ang - 0.5), b.y - 6 * Math.sin(ang - 0.5));
+            ctx.lineTo(b.x - 6 * Math.cos(ang + 0.5), b.y - 6 * Math.sin(ang + 0.5));
+            ctx.closePath(); ctx.fill();
+          }
+          ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, 6.5, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = col; ctx.font = "bold 9px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.fillText(String(idx + 1), pts[0].x, pts[0].y);
+          ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+        });
+      }
+      return el("div", { className: "profile-tile", style: "padding:10px;min-height:auto;" }, [
+        c,
+        el("span", { className: "p-name" }, `${ch} (${sd ? sd.strokes.length : 0})`),
+      ]);
+    })
+  );
+  showScreen("review");
 }
 
 /* ---------- Picker ---------- */
@@ -1034,6 +1121,8 @@ function currentItem() {
 }
 
 function showTrace(set, index) {
+  state.authorMode = false;
+  $("author-bar").hidden = true;
   state.set = set;
   state.index = index;
   state.strokes = [];
@@ -1372,12 +1461,10 @@ function interpolateStep(step, u) {
 function showMe() {
   stopShowMe();
   const item = currentItem();
-  console.log("[showme] start", { text: item.text, size: state.size, hidden: screens.trace.hidden });
   Speech.speak(item.speak);
 
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const sd = strokesFor(item.text);
-  console.log("[showme] config", { hasStrokeData: !!sd, reducedMotion });
 
   if (reducedMotion) {
     if (sd && sd.strokes.length > 0) {
@@ -1394,18 +1481,11 @@ function showMe() {
   if (sd && sd.strokes.length > 0) {
     const layout = state.layout || computeLayout(item.text, state.set.script, state.size);
     const { mapped, steps, totalMs } = buildShowMeSteps(sd, layout);
-    console.log("[showme] ordered", { strokes: steps.length, totalMs });
     const start = performance.now();
-    let loggedFirstFrame = false;
 
     const frame = (now) => {
       const elapsed = Math.max(0, now - start);
-      if (!loggedFirstFrame) {
-        loggedFirstFrame = true;
-        console.log("[showme] first frame", { elapsed, totalMs, hidden: screens.trace.hidden });
-      }
       if (elapsed >= totalMs || screens.trace.hidden) {
-        console.log("[showme] done", { elapsed, hidden: screens.trace.hidden });
         state.showMeFrame = 0;
         renderBackground();
         return;
@@ -1435,7 +1515,6 @@ function showMe() {
   }
 
   // Fallback for characters without STROKE_DATA: whole-glyph pulse.
-  console.log("[showme] pulse fallback", { text: item.text });
   const start = performance.now();
   const DURATION = 2700; // three pulses
   const frame = (now) => {
@@ -2044,7 +2123,7 @@ function wireEvents() {
   // Trace toolbar
   $("btn-undo").addEventListener("click", undo);
   $("btn-clear").addEventListener("click", startOver);
-  $("btn-check").addEventListener("click", check);
+  $("btn-check").addEventListener("click", onCheckClick);
   $("btn-show").addEventListener("click", showMe);
   $("btn-prev").addEventListener("click", goPrev);
   $("btn-next").addEventListener("click", goNext);

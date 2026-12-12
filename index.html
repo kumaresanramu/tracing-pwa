@@ -109,6 +109,19 @@
     </div>
   </section>
 
+  <!-- ============================== REVIEW ============================== -->
+  <section id="screen-review" class="screen" hidden aria-labelledby="review-title">
+    <header class="bar">
+      <button class="icon-btn" type="button" data-action="home" aria-label="Back to home">🏠</button>
+      <div class="bar-title">
+        <h2 id="review-title">Stroke Data Review</h2>
+        <p class="bar-sub">A–Z, a–z, 0–9</p>
+      </div>
+      <span class="bar-spacer" aria-hidden="true"></span>
+    </header>
+    <div id="review-grid" class="profile-grid"></div>
+  </section>
+
   <!-- ============================== PICKER ============================== -->
   <section id="screen-picker" class="screen" hidden aria-labelledby="picker-title">
     <header class="bar">
@@ -145,7 +158,8 @@
     </header>
 
     <main class="trace-main">
-      <div id="stage" class="stage">
+      <div id="author-bar" class="home-chips" hidden></div>
+    <div id="stage" class="stage">
         <div id="board" class="board">
           <canvas id="canvas-bg" class="layer" aria-hidden="true"></canvas>
           <canvas id="canvas-ink" class="layer ink" role="img" aria-label="Tracing area"></canvas>
