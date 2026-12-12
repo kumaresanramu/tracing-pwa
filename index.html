@@ -34,7 +34,10 @@
         <span class="l6">L</span><span class="l1">e</span><span class="l2">a</span><span class="l3">r</span><span class="l4">n</span>
       </h1>
       <p class="tagline">Pick something to trace with your finger ✏️</p>
-      <button id="btn-sound" class="chip" type="button" aria-pressed="true">🔊 Sound on</button>
+      <div class="home-chips">
+        <button id="btn-profile" class="chip" type="button" aria-label="Switch child profile">🧒 My tracing</button>
+        <button id="btn-sound" class="chip" type="button" aria-pressed="true">🔊 Sound on</button>
+      </div>
     </header>
 
     <div id="set-grid" class="set-grid">
@@ -44,6 +47,19 @@
     <footer class="home-footer">
       Made for little hands · works offline · no ads, no tracking
     </footer>
+  </section>
+
+  <!-- ============================== PROFILES ============================== -->
+  <section id="screen-profiles" class="screen" hidden aria-labelledby="profiles-title">
+    <header class="bar">
+      <button class="icon-btn" type="button" data-action="home" aria-label="Back to home">🏠</button>
+      <div class="bar-title">
+        <h2 id="profiles-title">Who is playing today?</h2>
+        <p class="bar-sub">Pick your profile</p>
+      </div>
+      <span class="bar-spacer" aria-hidden="true"></span>
+    </header>
+    <div id="profile-grid" class="profile-grid"></div>
   </section>
 
   <!-- ============================== PICKER ============================== -->

@@ -491,7 +491,13 @@ const state = {
   lastRoute: null,
 };
 
-const screens = { home: $("screen-home"), picker: $("screen-picker"), trace: $("screen-trace") };
+const screens = {
+  home: $("screen-home"),
+  profiles: $("screen-profiles"),
+  picker: $("screen-picker"),
+  trace: $("screen-trace"),
+};
+let profilePickedThisLaunch = false;
 
 const currentHash = () => location.hash || "#/";
 const pickerHash = (set) => `#/set/${set.id}`;
@@ -515,14 +521,27 @@ function route() {
   if (hash === state.lastRoute) return;
   state.lastRoute = hash;
 
-  const [, setId, indexStr] = hash.replace(/^#\/?/, "").split("/");
-  const set = CONTENT_SETS.find((s) => s.id === setId);
-
+  const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   stopShowMe();
-  if (!set) return showHome();
-  if (indexStr === undefined || indexStr === "") return showPicker(set);
-  const index = clamp(parseInt(indexStr, 10) || 0, 0, set.items.length - 1);
-  showTrace(set, index);
+
+  if (parts[0] === "profiles") return showProfiles();
+
+  if (parts.length === 0) {
+    if (!profilePickedThisLaunch && ensureProfiles().list.length >= 2) {
+      return showProfiles();
+    }
+    return showHome();
+  }
+
+  if (parts[0] === "set") {
+    const set = CONTENT_SETS.find((s) => s.id === parts[1]);
+    if (!set) return showHome();
+    if (parts[2] === undefined || parts[2] === "") return showPicker(set);
+    const index = clamp(parseInt(parts[2], 10) || 0, 0, set.items.length - 1);
+    return showTrace(set, index);
+  }
+
+  return showHome();
 }
 
 function showScreen(name) {
@@ -552,7 +571,43 @@ function showHome() {
     })
   );
   updateSoundButton();
+  const prof = ensureProfiles();
+  const active = prof.list.find((p) => p.id === prof.activeId) || prof.list[0];
+  const profBtn = $("btn-profile");
+  if (profBtn && active) {
+    profBtn.textContent = `${active.emoji} ${active.name}`;
+  }
   showScreen("home");
+}
+
+function showProfiles() {
+  Speech.stop();
+  const prof = ensureProfiles();
+  const grid = $("profile-grid");
+  grid.replaceChildren(
+    ...prof.list.map((p) => {
+      const pData = prof.byProfile[p.id];
+      const starTotal = pData && pData.progress
+        ? Object.values(pData.progress).reduce((sum, n) => sum + (n || 0), 0)
+        : 0;
+      return el("button", {
+        className: "profile-tile" + (p.id === prof.activeId ? " active" : ""),
+        type: "button",
+        onclick: () => {
+          prof.activeId = p.id;
+          saveProfiles();
+          profilePickedThisLaunch = true;
+          state.lastRoute = "";
+          navigate("#/", { replace: true });
+        },
+      }, [
+        el("span", { className: "p-emoji" }, p.emoji),
+        el("span", { className: "p-name" }, p.name),
+        el("span", { className: "p-stars" }, `⭐ ${starTotal}`),
+      ]);
+    })
+  );
+  showScreen("profiles");
 }
 
 function updateSoundButton() {
@@ -1613,6 +1668,7 @@ function wireEvents() {
   document.querySelectorAll('[data-action="home"]').forEach((btn) =>
     btn.addEventListener("click", () => goTo("#/"))
   );
+  $("btn-profile")?.addEventListener("click", () => navigate("#/profiles"));
   $("btn-sound").addEventListener("click", () => {
     settings.sound = !settings.sound;
     saveSettings();

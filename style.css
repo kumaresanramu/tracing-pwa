@@ -100,6 +100,13 @@ button:focus-visible, input:focus-visible + .switch-track {
 
 .tagline { margin: 12px 0 10px; color: var(--ink-soft); font-size: 1.1rem; }
 
+.home-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
 .chip {
   min-height: 48px;
   padding: 8px 18px;
@@ -480,3 +487,34 @@ button:focus-visible, input:focus-visible + .switch-track {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
   .fb-stars .star { transform: none; }
 }
+
+
+/* ------------------------------ PROFILES ------------------------------ */
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 14px;
+  margin: 20px 0;
+}
+
+.profile-tile {
+  min-height: 112px;
+  min-width: 56px;
+  padding: 18px 14px;
+  border: 3px solid transparent;
+  border-radius: var(--radius);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+}
+.profile-tile.active {
+  border-color: var(--sky);
+}
+.profile-tile .p-emoji { font-size: 2.6rem; line-height: 1; }
+.profile-tile .p-name { font-size: 1.15rem; font-weight: 700; }
+.profile-tile .p-stars { font-size: 0.9rem; color: var(--ink-soft); }
