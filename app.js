@@ -10,7 +10,8 @@
  *   5. ROUTING & SCREENS .... home, picker, trace
  *   6. CANVAS ............... sizing, guides, faint character, ink
  *   7. SCORING .............. offscreen mask, coverage / overshoot, stars
- *   8. STARTUP .............. event wiring, service worker
+ *   8. PROFILES ............. child profiles, migration, active progress
+ *   9. STARTUP .............. event wiring, service worker
  * ===================================================================== */
 "use strict";
 
@@ -47,6 +48,9 @@ const SCORING = {
   minInkPixels: 30,         // less ink than this = "you haven't traced yet"
 };
 
+/** Tolerance multiplier (× layout.brush) for stroke-order and path scoring. */
+const STROKE_TOLERANCE = 2.5;
+
 /** Colours used on the canvas (CSS colours live in style.css). */
 const COLOURS = {
   strokes: ["#FF4F9A", "#2EC4B6", "#4D96FF", "#FF8A1F", "#9B5DE5", "#22B573"], // cycles per stroke
@@ -57,7 +61,8 @@ const COLOURS = {
   guideBase: "rgba(46, 196, 182, 0.95)",
   glyphFill: "rgba(155, 93, 229, 0.13)",
   glyphOutline: "rgba(155, 93, 229, 0.55)",
-  showMeRGB: "255, 170, 0", // pulsing highlight for "Show me"
+  startDot: "#22B573",       // green start dot for stroke-order guides
+  showMeRGB: "255, 170, 0",  // highlight for "Show me"
 };
 
 /** Fonts for the faint tracing character. */
@@ -71,6 +76,7 @@ const LAYOUT = {
   padding: 0.07,        // empty margin kept around the character
   topLine: 0.2,         // y of the top guide line
   baseline: 0.74,       // y of the baseline
+  descenderGap: 0.18,   // distance below baseline for descender line (y = 1.5 in line space)
   calibration: { latin: "H", tamil: "அ" }, // this character exactly spans top line → baseline
   brushEm: 0.085,       // child's line width relative to the font size …
   brushMin: 0.028,      // … but never thinner than this (× canvas side)
@@ -88,6 +94,7 @@ const SPEECH = {
 /** Friendly feedback. "{noun}" becomes "letter", "number" or "word". */
 const FEEDBACK = {
   empty: "Trace the faint {noun} with your finger first!",
+  order: "Start at the green dot and follow along!",
   3: ["Perfect tracing!", "Superstar! Perfect tracing!", "Wow! Perfect tracing!"],
   2: { coverage: "Great job! Cover the faint {noun} a little more.", overshoot: "Great job! Try to stay on the {noun}." },
   1: { coverage: "Good try, cover the faint {noun} more.", overshoot: "Good try! Keep inside the faint {noun}." },
@@ -98,6 +105,7 @@ const FEEDBACK = {
 const STORAGE_KEYS = {
   progress: "traceLearn.progress.v1",
   settings: "traceLearn.settings.v1",
+  profiles: "traceLearn.profiles.v1",
 };
 
 /* =====================================================================
@@ -169,6 +177,76 @@ const TAMIL_WORDS = [
   { word: "தேன்", meaning: "Honey", emoji: "🍯" },
 ];
 
+/* ---------------------------------------------------------------------
+ * STROKE_DATA (Latin A-Z, a-z, 0-9) -- line-space frame (lift verbatim for Android)
+ *   x: 0..1 across the character's own width box
+ *   y: 0 = top line, 0.5 = mid line, 1 = baseline, 1.5 = descender line
+ * --------------------------------------------------------------------- */
+const STROKE_DATA = {
+  "A": { strokes: [ [[0.5,0],[0.1,1]], [[0.5,0],[0.9,1]], [[0.25,0.65],[0.75,0.65]] ] },
+  "B": { strokes: [ [[0.2,0],[0.2,1]], [[0.2,0],[0.371,0.015],[0.521,0.058],[0.633,0.125],[0.692,0.207],[0.692,0.293],[0.633,0.375],[0.521,0.442],[0.371,0.485],[0.2,0.5]], [[0.2,0.5],[0.405,0.515],[0.586,0.558],[0.72,0.625],[0.791,0.707],[0.791,0.793],[0.72,0.875],[0.586,0.942],[0.405,0.985],[0.2,1]] ] },
+  "C": { strokes: [ [[0.895,0.179],[0.775,0.067],[0.628,0.008],[0.472,0.008],[0.325,0.067],[0.205,0.179],[0.127,0.329],[0.1,0.5],[0.127,0.671],[0.205,0.821],[0.325,0.933],[0.472,0.992],[0.628,0.992],[0.775,0.933],[0.895,0.821]] ] },
+  "D": { strokes: [ [[0.2,0],[0.2,1]], [[0.2,0],[0.439,0.03],[0.65,0.117],[0.806,0.25],[0.889,0.413],[0.889,0.587],[0.806,0.75],[0.65,0.883],[0.439,0.97],[0.2,1]] ] },
+  "E": { strokes: [ [[0.2,0],[0.2,1]], [[0.2,0],[0.85,0]], [[0.2,0.5],[0.75,0.5]], [[0.2,1],[0.85,1]] ] },
+  "F": { strokes: [ [[0.2,0],[0.2,1]], [[0.2,0],[0.85,0]], [[0.2,0.5],[0.75,0.5]] ] },
+  "G": { strokes: [ [[0.865,0.179],[0.74,0.064],[0.587,0.006],[0.425,0.011],[0.276,0.08],[0.158,0.203],[0.087,0.365],[0.072,0.544],[0.115,0.717],[0.21,0.862],[0.345,0.961],[0.503,1],[0.663,0.974],[0.805,0.887],[0.91,0.75]], [[0.55,0.55],[0.97,0.55],[0.97,0.85]] ] },
+  "H": { strokes: [ [[0.15,0],[0.15,1]], [[0.85,0],[0.85,1]], [[0.15,0.5],[0.85,0.5]] ] },
+  "I": { strokes: [ [[0.5,0],[0.5,1]] ] },
+  "J": { strokes: [ [[0.7,0],[0.7,0.7],[0.682,0.803],[0.63,0.893],[0.55,0.96],[0.452,0.995],[0.348,0.995],[0.25,0.96],[0.17,0.893],[0.118,0.803],[0.1,0.7]] ] },
+  "K": { strokes: [ [[0.2,0],[0.2,1]], [[0.85,0],[0.2,0.55]], [[0.4,0.4],[0.85,1]] ] },
+  "L": { strokes: [ [[0.25,0],[0.25,1],[0.85,1]] ] },
+  "M": { strokes: [ [[0.1,1],[0.1,0]], [[0.1,0],[0.5,0.85]], [[0.5,0.85],[0.9,0]], [[0.9,0],[0.9,1]] ] },
+  "N": { strokes: [ [[0.15,1],[0.15,0]], [[0.15,0],[0.85,1]], [[0.85,1],[0.85,0]] ] },
+  "O": { strokes: [ [[0.5,0],[0.346,0.03],[0.211,0.117],[0.11,0.25],[0.057,0.413],[0.057,0.587],[0.11,0.75],[0.211,0.883],[0.346,0.97],[0.5,1],[0.654,0.97],[0.789,0.883],[0.89,0.75],[0.943,0.587],[0.943,0.413],[0.89,0.25],[0.789,0.117],[0.654,0.03],[0.5,0]] ] },
+  "P": { strokes: [ [[0.2,0],[0.2,1]], [[0.2,0],[0.405,0.016],[0.586,0.063],[0.72,0.135],[0.791,0.223],[0.791,0.317],[0.72,0.405],[0.586,0.477],[0.405,0.524],[0.2,0.54]] ] },
+  "Q": { strokes: [ [[0.5,0],[0.346,0.03],[0.211,0.117],[0.11,0.25],[0.057,0.413],[0.057,0.587],[0.11,0.75],[0.211,0.883],[0.346,0.97],[0.5,1],[0.654,0.97],[0.789,0.883],[0.89,0.75],[0.943,0.587],[0.943,0.413],[0.89,0.25],[0.789,0.117],[0.654,0.03],[0.5,0]], [[0.6,0.7],[0.95,1.05]] ] },
+  "R": { strokes: [ [[0.2,0],[0.2,1]], [[0.2,0],[0.405,0.016],[0.586,0.063],[0.72,0.135],[0.791,0.223],[0.791,0.317],[0.72,0.405],[0.586,0.477],[0.405,0.524],[0.2,0.54]], [[0.45,0.55],[0.85,1]] ] },
+  "S": { strokes: [ [[0.838,0.171],[0.755,0.076],[0.623,0.016],[0.469,0.001],[0.32,0.035],[0.205,0.111],[0.145,0.215],[0.152,0.327],[0.224,0.427],[0.348,0.496],[0.5,0.52],[0.5,0.48],[0.661,0.504],[0.791,0.573],[0.867,0.673],[0.874,0.785],[0.811,0.889],[0.69,0.965],[0.533,0.999],[0.37,0.984],[0.231,0.924],[0.143,0.829]] ] },
+  "T": { strokes: [ [[0.1,0],[0.9,0]], [[0.5,0],[0.5,1]] ] },
+  "U": { strokes: [ [[0.15,0],[0.15,0.65],[0.167,0.758],[0.217,0.856],[0.294,0.933],[0.392,0.983],[0.5,1],[0.608,0.983],[0.706,0.933],[0.783,0.856],[0.833,0.758],[0.85,0.65],[0.85,0]] ] },
+  "V": { strokes: [ [[0.1,0],[0.5,1]], [[0.9,0],[0.5,1]] ] },
+  "W": { strokes: [ [[0.05,0],[0.27,1],[0.5,0.25],[0.73,1],[0.95,0]] ] },
+  "X": { strokes: [ [[0.12,0],[0.88,1]], [[0.88,0],[0.12,1]] ] },
+  "Y": { strokes: [ [[0.1,0],[0.5,0.5],[0.5,1]], [[0.9,0],[0.5,0.5]] ] },
+  "Z": { strokes: [ [[0.12,0],[0.88,0],[0.12,1],[0.88,1]] ] },
+  "a": { strokes: [ [[0.725,0.558],[0.586,0.508],[0.431,0.505],[0.289,0.551],[0.189,0.636],[0.15,0.744],[0.181,0.853],[0.275,0.942],[0.414,0.992],[0.569,0.995],[0.711,0.949],[0.811,0.864],[0.85,0.756],[0.819,0.647],[0.725,0.558]], [[0.85,0.5],[0.85,1]] ] },
+  "b": { strokes: [ [[0.2,0],[0.2,1]], [[0.247,0.589],[0.364,0.522],[0.508,0.5],[0.651,0.528],[0.763,0.599],[0.823,0.7],[0.82,0.812],[0.753,0.911],[0.636,0.978],[0.492,1],[0.349,0.972],[0.237,0.901],[0.177,0.8],[0.18,0.688],[0.247,0.589]] ] },
+  "c": { strokes: [ [[0.819,0.573],[0.695,0.519],[0.55,0.5],[0.405,0.519],[0.281,0.573],[0.199,0.654],[0.17,0.75],[0.199,0.846],[0.281,0.927],[0.405,0.981],[0.55,1],[0.695,0.981],[0.819,0.927]] ] },
+  "d": { strokes: [ [[0.712,0.558],[0.581,0.508],[0.435,0.505],[0.301,0.551],[0.206,0.636],[0.17,0.744],[0.199,0.853],[0.288,0.942],[0.419,0.992],[0.565,0.995],[0.699,0.949],[0.794,0.864],[0.83,0.756],[0.801,0.647],[0.712,0.558]], [[0.85,0],[0.85,1]] ] },
+  "e": { strokes: [ [[0.15,0.75],[0.5,0.75],[0.85,0.75],[0.822,0.651],[0.741,0.569],[0.622,0.516],[0.483,0.5],[0.346,0.525],[0.235,0.587],[0.166,0.675],[0.152,0.775],[0.194,0.871],[0.285,0.947],[0.412,0.992],[0.552,0.997],[0.684,0.963],[0.787,0.893]] ] },
+  "f": { strokes: [ [[0.85,0.12],[0.75,0.02],[0.6,0],[0.48,0.1],[0.45,0.3],[0.45,1]], [[0.15,0.5],[0.8,0.5]] ] },
+  "g": { strokes: [ [[0.662,0.558],[0.531,0.508],[0.385,0.505],[0.251,0.551],[0.156,0.636],[0.12,0.744],[0.149,0.853],[0.238,0.942],[0.369,0.992],[0.515,0.995],[0.649,0.949],[0.744,0.864],[0.78,0.756],[0.751,0.647],[0.662,0.558]], [[0.78,0.5],[0.78,1.15],[0.7,1.38],[0.5,1.5],[0.3,1.4],[0.2,1.25]] ] },
+  "h": { strokes: [ [[0.2,0],[0.2,1]], [[0.2,0.72],[0.28,0.58],[0.45,0.5],[0.65,0.55],[0.8,0.7],[0.8,1]] ] },
+  "i": { strokes: [ [[0.5,0.5],[0.5,1]], [[0.5,0.22],[0.5,0.26]] ], dots: [1] },
+  "j": { strokes: [ [[0.5,0.5],[0.5,1.2],[0.45,1.4],[0.3,1.5],[0.2,1.45]], [[0.5,0.22],[0.5,0.26]] ], dots: [1] },
+  "k": { strokes: [ [[0.2,0],[0.2,1]], [[0.8,0.5],[0.2,0.8]], [[0.4,0.68],[0.82,1]] ] },
+  "l": { strokes: [ [[0.5,0],[0.5,1]] ] },
+  "m": { strokes: [ [[0.08,0.5],[0.08,1]], [[0.08,0.7],[0.15,0.56],[0.27,0.5],[0.37,0.58],[0.4,0.72],[0.4,1]], [[0.4,0.7],[0.47,0.56],[0.59,0.5],[0.69,0.58],[0.72,0.72],[0.72,1]] ] },
+  "n": { strokes: [ [[0.2,0.5],[0.2,1]], [[0.2,0.7],[0.3,0.56],[0.47,0.5],[0.65,0.56],[0.8,0.72],[0.8,1]] ] },
+  "o": { strokes: [ [[0.5,0.5],[0.347,0.519],[0.217,0.573],[0.13,0.654],[0.1,0.75],[0.13,0.846],[0.217,0.927],[0.347,0.981],[0.5,1],[0.653,0.981],[0.783,0.927],[0.87,0.846],[0.9,0.75],[0.87,0.654],[0.783,0.573],[0.653,0.519],[0.5,0.5]] ] },
+  "p": { strokes: [ [[0.2,0.5],[0.2,1.5]], [[0.247,0.589],[0.364,0.522],[0.508,0.5],[0.651,0.528],[0.763,0.599],[0.823,0.7],[0.82,0.812],[0.753,0.911],[0.636,0.978],[0.492,1],[0.349,0.972],[0.237,0.901],[0.177,0.8],[0.18,0.688],[0.247,0.589]] ] },
+  "q": { strokes: [ [[0.712,0.558],[0.581,0.508],[0.435,0.505],[0.301,0.551],[0.206,0.636],[0.17,0.744],[0.199,0.853],[0.288,0.942],[0.419,0.992],[0.565,0.995],[0.699,0.949],[0.794,0.864],[0.83,0.756],[0.801,0.647],[0.712,0.558]], [[0.82,0.5],[0.82,1.5]] ] },
+  "r": { strokes: [ [[0.2,0.5],[0.2,1]], [[0.2,0.72],[0.3,0.57],[0.48,0.5],[0.7,0.54]] ] },
+  "s": { strokes: [ [[0.763,0.579],[0.675,0.526],[0.537,0.501],[0.387,0.51],[0.271,0.551],[0.221,0.612],[0.252,0.675],[0.355,0.723],[0.5,0.74],[0.5,0.76],[0.656,0.777],[0.766,0.825],[0.799,0.888],[0.746,0.949],[0.621,0.99],[0.461,0.999],[0.312,0.974],[0.218,0.921]] ] },
+  "t": { strokes: [ [[0.45,0.12],[0.45,1]], [[0.15,0.5],[0.8,0.5]] ] },
+  "u": { strokes: [ [[0.2,0.5],[0.2,0.8],[0.3,0.95],[0.5,1],[0.7,0.95],[0.8,0.8]], [[0.8,0.5],[0.8,1]] ] },
+  "v": { strokes: [ [[0.1,0.5],[0.5,1],[0.9,0.5]] ] },
+  "w": { strokes: [ [[0.05,0.5],[0.27,1],[0.5,0.62],[0.73,1],[0.95,0.5]] ] },
+  "x": { strokes: [ [[0.12,0.5],[0.88,1]], [[0.88,0.5],[0.12,1]] ] },
+  "y": { strokes: [ [[0.12,0.5],[0.5,1]], [[0.88,0.5],[0.6,0.95],[0.45,1.2],[0.3,1.42],[0.15,1.5]] ] },
+  "z": { strokes: [ [[0.12,0.5],[0.88,0.5],[0.12,1],[0.88,1]] ] },
+  "0": { strokes: [ [[0.5,0],[0.37,0.03],[0.256,0.117],[0.171,0.25],[0.126,0.413],[0.126,0.587],[0.171,0.75],[0.256,0.883],[0.37,0.97],[0.5,1],[0.63,0.97],[0.744,0.883],[0.829,0.75],[0.874,0.587],[0.874,0.413],[0.829,0.25],[0.744,0.117],[0.63,0.03],[0.5,0]] ] },
+  "1": { strokes: [ [[0.3,0.18],[0.55,0],[0.55,1]] ] },
+  "2": { strokes: [ [[0.171,0.178],[0.247,0.083],[0.366,0.021],[0.508,0],[0.648,0.025],[0.763,0.092],[0.834,0.189],[0.848,0.299],[0.803,0.405],[0.18,1],[0.85,1]] ] },
+  "3": { strokes: [ [[0.186,0.125],[0.31,0.033],[0.48,0],[0.65,0.033],[0.774,0.125],[0.82,0.25],[0.774,0.375],[0.65,0.467],[0.48,0.5],[0.651,0.527],[0.785,0.601],[0.854,0.707],[0.844,0.822],[0.756,0.922],[0.61,0.985],[0.436,0.998],[0.271,0.959],[0.151,0.875]] ] },
+  "4": { strokes: [ [[0.7,0],[0.12,0.68],[0.9,0.68]], [[0.7,0.3],[0.7,1]] ] },
+  "5": { strokes: [ [[0.2,0.02],[0.2,0.45],[0.206,0.486],[0.371,0.426],[0.555,0.431],[0.714,0.499],[0.811,0.613],[0.824,0.749],[0.749,0.872],[0.605,0.956],[0.423,0.979],[0.249,0.937],[0.121,0.84]], [[0.2,0],[0.82,0]] ] },
+  "6": { strokes: [ [[0.7,0.05],[0.45,0.2],[0.22,0.5],[0.2,0.75],[0.223,0.827],[0.288,0.918],[0.385,0.979],[0.5,1],[0.615,0.979],[0.712,0.918],[0.777,0.827],[0.8,0.72],[0.777,0.613],[0.712,0.522],[0.615,0.461],[0.5,0.44],[0.385,0.461],[0.288,0.522],[0.223,0.613],[0.2,0.72]] ] },
+  "7": { strokes: [ [[0.1,0],[0.9,0],[0.4,1]] ] },
+  "8": { strokes: [ [[0.5,0],[0.397,0.021],[0.309,0.079],[0.251,0.167],[0.23,0.27],[0.251,0.373],[0.309,0.461],[0.397,0.519],[0.5,0.54],[0.63,0.558],[0.74,0.607],[0.814,0.682],[0.84,0.77],[0.814,0.858],[0.74,0.933],[0.63,0.982],[0.5,1],[0.37,0.982],[0.26,0.933],[0.186,0.858],[0.16,0.77],[0.186,0.682],[0.26,0.607],[0.37,0.558],[0.5,0.54]] ] },
+  "9": { strokes: [ [[0.8,0.28],[0.77,0.159],[0.687,0.061],[0.567,0.007],[0.433,0.007],[0.313,0.061],[0.23,0.159],[0.2,0.28],[0.23,0.401],[0.313,0.499],[0.433,0.553],[0.567,0.553],[0.687,0.499],[0.77,0.401],[0.8,0.28]], [[0.8,0.28],[0.8,0.6],[0.7,0.88],[0.45,1]] ] },
+};
+
 /* =====================================================================
  * 3. HELPERS
  * ===================================================================== */
@@ -221,6 +299,35 @@ function el(tag, props = {}, children = []) {
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+/* ---------- Stroke-data helpers & line-space → board mapper ---------- */
+
+function strokesFor(char) {
+  return Object.prototype.hasOwnProperty.call(STROKE_DATA, char) ? STROKE_DATA[char] : null;
+}
+
+/** Map a single [x, y] waypoint from line space into board pixel coordinates. */
+function mapLinePoint([lx, ly], layout) {
+  const x = layout.glyphLeft + lx * layout.glyphWidth;
+  const { top, mid, base, size } = layout;
+  let y;
+  if (ly <= 0.5) {
+    y = top + (ly / 0.5) * (mid - top);
+  } else if (ly <= 1) {
+    y = mid + ((ly - 0.5) / 0.5) * (base - mid);
+  } else {
+    y = base + ((ly - 1) / 0.5) * (size * LAYOUT.descenderGap);
+  }
+  return { x, y };
+}
+
+/** Map all strokes of a STROKE_DATA entry into board pixel coordinates. */
+function mapStrokesToBoard(strokeData, layout) {
+  return {
+    strokes: strokeData.strokes.map((pts) => pts.map((pt) => mapLinePoint(pt, layout))),
+    dots: strokeData.dots || [],
+  };
+}
 
 /* ---------- Content sets (built from the data above) ---------- */
 
@@ -279,18 +386,18 @@ const CONTENT_SETS = [
 
 /* ---------- Progress & settings ---------- */
 
-/** progress = { "upper:A": 3, "numbers:42": 2, … } (best stars per item). */
-const progress = store.read(STORAGE_KEYS.progress, {});
+/** Global settings (sound, counting, and later activity toggles). */
 const settings = Object.assign({ sound: true, counting: true }, store.read(STORAGE_KEYS.settings, {}));
 
 const itemKey = (set, item) => `${set.id}:${item.text}`;
-const starsOf = (set, item) => progress[itemKey(set, item)] || 0;
+const starsOf = (set, item) => progressOfActiveProfile()[itemKey(set, item)] || 0;
 
 function saveStars(set, item, stars) {
   const key = itemKey(set, item);
-  if (stars > (progress[key] || 0)) {
-    progress[key] = stars;
-    store.write(STORAGE_KEYS.progress, progress);
+  const prog = progressOfActiveProfile();
+  if (stars > (prog[key] || 0)) {
+    prog[key] = stars;
+    saveProfiles();
   }
 }
 
@@ -689,6 +796,8 @@ function computeLayout(text, script, size) {
   if (m.descent > 0) fontPx = Math.min(fontPx, (REF_PX * (size - pad - base)) / m.descent);
 
   const k = fontPx / REF_PX;
+  const glyphWidth = m.width * k;
+  const glyphLeft = size / 2 - glyphWidth / 2;
   const x = size / 2 + ((m.left - m.right) * k) / 2;
 
   // Mid line: the x-height for English, half-way for Tamil.
@@ -697,7 +806,7 @@ function computeLayout(text, script, size) {
     : (top + base) / 2;
 
   const brush = clamp(fontPx * LAYOUT.brushEm, size * LAYOUT.brushMin, size * LAYOUT.brushMax);
-  return { font: fontString(script, fontPx), fontPx, x, y: base, top, mid, base, brush, size };
+  return { font: fontString(script, fontPx), fontPx, x, y: base, glyphLeft, glyphWidth, top, mid, base, brush, size };
 }
 
 /* ---------- Background: guides + faint character (+ "Show me" highlight) ---------- */
@@ -749,7 +858,9 @@ function renderBackground(highlight = null) {
   ctx.direction = "ltr";
   ctx.lineJoin = "round";
 
-  if (highlight) {
+  const isPulse = highlight && typeof highlight.pulse === "number";
+
+  if (isPulse) {
     const a = highlight.pulse;
     ctx.shadowColor = `rgba(${COLOURS.showMeRGB}, ${0.9 * a})`;
     ctx.shadowBlur = size * 0.08 * a;
@@ -762,7 +873,7 @@ function renderBackground(highlight = null) {
 
   ctx.lineWidth = Math.max(1.5, L.fontPx / 90);
   ctx.setLineDash([L.fontPx / 40, L.fontPx / 40]);
-  if (highlight) {
+  if (isPulse) {
     ctx.lineDashOffset = highlight.dashOffset;
     ctx.strokeStyle = `rgba(${COLOURS.showMeRGB}, 1)`;
     ctx.lineWidth *= 1.6;
@@ -771,13 +882,166 @@ function renderBackground(highlight = null) {
   }
   ctx.strokeText(item.text, L.x, L.y);
   ctx.restore();
+
+  // Green start dot for characters with STROKE_DATA.
+  const sd = strokesFor(item.text);
+  if (sd && sd.strokes.length > 0 && sd.strokes[0].length > 0) {
+    const startPt = mapLinePoint(sd.strokes[0][0], L);
+    ctx.save();
+    ctx.fillStyle = COLOURS.startDot;
+    ctx.strokeStyle = COLOURS.board;
+    ctx.lineWidth = Math.max(2, L.brush * 0.14);
+    ctx.beginPath();
+    ctx.arc(startPt.x, startPt.y, L.brush * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Ordered "Show me" overlay: completed strokes, active trail, and moving dot.
+  if (highlight && highlight.ordered) {
+    const { completedStrokes = [], activePts = null, dot = null } = highlight.ordered;
+    const drawGuideStroke = (pts, colour, width) => {
+      if (pts.length === 1) {
+        ctx.fillStyle = colour;
+        ctx.beginPath();
+        ctx.arc(pts[0].x, pts[0].y, width / 2, 0, Math.PI * 2);
+        ctx.fill();
+        return;
+      }
+      ctx.strokeStyle = colour;
+      ctx.lineWidth = width;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke();
+    };
+
+    ctx.save();
+    for (const pts of completedStrokes) {
+      drawGuideStroke(pts, `rgba(${COLOURS.showMeRGB}, 0.28)`, L.brush * 0.55);
+    }
+    if (activePts && activePts.length > 0) {
+      drawGuideStroke(activePts, `rgba(${COLOURS.showMeRGB}, 0.65)`, L.brush * 0.65);
+    }
+    if (dot) {
+      ctx.shadowColor = `rgba(${COLOURS.showMeRGB}, 0.85)`;
+      ctx.shadowBlur = size * 0.03;
+      ctx.fillStyle = `rgba(${COLOURS.showMeRGB}, 1)`;
+      ctx.strokeStyle = COLOURS.board;
+      ctx.lineWidth = Math.max(2, L.brush * 0.16);
+      ctx.beginPath();
+      ctx.arc(dot.x, dot.y, L.brush * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 }
 
-/* ---------- "Show me": pulsing highlight over the character ---------- */
+/* ---------- "Show me": ordered dot animation (or pulse fallback) ---------- */
+
+function buildShowMeSteps(strokeData, layout) {
+  const mapped = mapStrokesToBoard(strokeData, layout);
+  const steps = [];
+  let cursor = 0;
+
+  mapped.strokes.forEach((pts, idx) => {
+    const isDot = mapped.dots.includes(idx) || pts.length < 2;
+    const cumDist = [0];
+    for (let i = 1; i < pts.length; i++) {
+      cumDist.push(cumDist[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+    }
+    const totalLen = cumDist[cumDist.length - 1];
+    const duration = isDot ? 360 : Math.max(450, (totalLen / layout.size) * 1400);
+    const pause = idx < mapped.strokes.length - 1 ? 300 : 250;
+    const center = pts.length >= 2
+      ? { x: (pts[0].x + pts[pts.length - 1].x) / 2, y: (pts[0].y + pts[pts.length - 1].y) / 2 }
+      : pts[0];
+
+    steps.push({ pts, cumDist, totalLen, isDot, center, startMs: cursor, duration, pause });
+    cursor += duration + pause;
+  });
+
+  return { mapped, steps, totalMs: cursor };
+}
+
+function interpolateStep(step, u) {
+  if (step.isDot || step.totalLen === 0) {
+    return { dot: step.center, activePts: [step.center] };
+  }
+  const target = clamp(u, 0, 1) * step.totalLen;
+  const activePts = [step.pts[0]];
+  for (let i = 1; i < step.pts.length; i++) {
+    if (step.cumDist[i] <= target) {
+      activePts.push(step.pts[i]);
+    } else {
+      const segLen = step.cumDist[i] - step.cumDist[i - 1];
+      const t = segLen > 0 ? (target - step.cumDist[i - 1]) / segLen : 0;
+      const dot = {
+        x: step.pts[i - 1].x + (step.pts[i].x - step.pts[i - 1].x) * t,
+        y: step.pts[i - 1].y + (step.pts[i].y - step.pts[i - 1].y) * t,
+      };
+      activePts.push(dot);
+      return { dot, activePts };
+    }
+  }
+  const last = step.pts[step.pts.length - 1];
+  return { dot: last, activePts };
+}
 
 function showMe() {
   stopShowMe();
-  Speech.speak(currentItem().speak);
+  const item = currentItem();
+  Speech.speak(item.speak);
+
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const sd = strokesFor(item.text);
+
+  if (reducedMotion) {
+    renderBackground();
+    return;
+  }
+
+  if (sd && sd.strokes.length > 0) {
+    const layout = state.layout || computeLayout(item.text, state.set.script, state.size);
+    const { mapped, steps, totalMs } = buildShowMeSteps(sd, layout);
+    const start = performance.now();
+
+    const frame = (now) => {
+      const elapsed = now - start;
+      if (elapsed >= totalMs || screens.trace.hidden) {
+        state.showMeFrame = 0;
+        renderBackground();
+        return;
+      }
+
+      let stepIdx = steps.findIndex((s) => elapsed < s.startMs + s.duration + s.pause);
+      if (stepIdx < 0) stepIdx = steps.length - 1;
+      const step = steps[stepIdx];
+      const inPause = elapsed >= step.startMs + step.duration;
+
+      if (inPause) {
+        renderBackground({
+          ordered: { completedStrokes: mapped.strokes.slice(0, stepIdx + 1), activePts: null, dot: null },
+        });
+      } else {
+        const u = (elapsed - step.startMs) / step.duration;
+        const { dot, activePts } = interpolateStep(step, u);
+        renderBackground({
+          ordered: { completedStrokes: mapped.strokes.slice(0, stepIdx), activePts, dot },
+        });
+      }
+      state.showMeFrame = requestAnimationFrame(frame);
+    };
+
+    state.showMeFrame = requestAnimationFrame(frame);
+    return;
+  }
+
+  // Fallback for characters without STROKE_DATA: whole-glyph pulse.
   const start = performance.now();
   const DURATION = 2700; // three pulses
   const frame = (now) => {
@@ -1062,12 +1326,98 @@ const ScoringCore = (() => {
     return 0;
   }
 
+  /**
+   * Evaluate whether childStrokes match refStrokes in order and direction.
+   * childStrokes: [{ points: [{x, y}] }] in 0..1 normalised coordinates.
+   * refStrokes: [[{x, y}, ...], ...] in 0..size board coordinates.
+   * Returns { ordered: 0..1, directionsOk: 0..1 }.
+   */
+  function orderScore(childStrokes, refStrokes, tolerance, size = 1, dotIndices = []) {
+    if (!refStrokes.length) return { ordered: 1, directionsOk: 1 };
+    if (!childStrokes.length) return { ordered: 0, directionsOk: 0 };
+
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const childEnds = childStrokes.map((s) => {
+      const pts = s.points;
+      const start = { x: pts[0].x * size, y: pts[0].y * size };
+      const end = { x: pts[pts.length - 1].x * size, y: pts[pts.length - 1].y * size };
+      const qIdx = Math.floor(pts.length * 0.25);
+      const quarter = { x: pts[qIdx].x * size, y: pts[qIdx].y * size };
+      return { start, end, quarter };
+    });
+
+    const used = new Set();
+    let inOrderCount = 0;
+    let dirOkCount = 0;
+    let prevChildIdx = -1;
+
+    refStrokes.forEach((refPts, rIdx) => {
+      const refStart = refPts[0];
+      const refEnd = refPts[refPts.length - 1];
+      const isDot = dotIndices.includes(rIdx) || refPts.length < 2;
+      const isLoop = !isDot && dist(refStart, refEnd) < tolerance * 0.35;
+
+      let bestIdx = -1;
+      let bestCost = Infinity;
+      let bestDirOk = false;
+
+      childEnds.forEach((c, cIdx) => {
+        if (used.has(cIdx)) return;
+
+        if (isDot) {
+          const d = Math.min(dist(c.start, refStart), dist(c.end, refStart));
+          if (d <= tolerance && d < bestCost) {
+            bestCost = d;
+            bestIdx = cIdx;
+            bestDirOk = true;
+          }
+          return;
+        }
+
+        const fwdCost = dist(c.start, refStart) + dist(c.end, refEnd);
+        const revCost = dist(c.start, refEnd) + dist(c.end, refStart);
+        const fwdOk = dist(c.start, refStart) <= tolerance && dist(c.end, refEnd) <= tolerance;
+        const revOk = dist(c.start, refEnd) <= tolerance && dist(c.end, refStart) <= tolerance;
+
+        if (!fwdOk && !revOk) return;
+        const cost = Math.min(fwdCost, revCost);
+        if (cost < bestCost) {
+          bestCost = cost;
+          bestIdx = cIdx;
+          if (isLoop && refPts.length >= 4) {
+            const refQ = refPts[Math.floor(refPts.length * 0.25)];
+            const refThreeQ = refPts[Math.floor(refPts.length * 0.75)];
+            bestDirOk = dist(c.quarter, refQ) <= dist(c.quarter, refThreeQ);
+          } else {
+            bestDirOk = dist(c.start, refStart) <= dist(c.start, refEnd);
+          }
+        }
+      });
+
+      if (bestIdx !== -1) {
+        used.add(bestIdx);
+        if (bestIdx > prevChildIdx) {
+          inOrderCount++;
+          prevChildIdx = bestIdx;
+        }
+        if (bestDirOk) dirOkCount++;
+      }
+    });
+
+    const total = refStrokes.length;
+    return {
+      ordered: inOrderCount / total,
+      directionsOk: dirOkCount / total,
+    };
+  }
+
   return {
     maskStrokes,
     maskGlyph,
     maskAllowed,
     compare,
     starsFor,
+    orderScore,
   };
 })();
 
@@ -1097,10 +1447,24 @@ function scoreTracing() {
 
   // Add stars to result
   result.stars = ScoringCore.starsFor(result.coverage, result.overshoot);
+
+  // Stroke order & direction check for characters with STROKE_DATA (gentle 1-star cap).
+  const sd = strokesFor(text);
+  if (sd && result.stars >= 1) {
+    const mapped = mapStrokesToBoard(sd, layout);
+    const tolerance = layout.brush * STROKE_TOLERANCE;
+    const order = ScoringCore.orderScore(state.strokes, mapped.strokes, tolerance, S, mapped.dots);
+    result.order = order;
+    if (order.ordered < 1 || order.directionsOk < 1) {
+      result.stars = 1;
+      result.orderHint = true;
+    }
+  }
+
   return result;
 }
 
-/** Pick a friendly message: what would earn the next star — more coverage or less overshoot? */
+/** Pick a friendly message (priority: order/direction → band → coverage/overshoot). */
 function feedbackMessage(result) {
   const noun = state.set.noun;
   const fill = (s) => s.replace(/\{noun\}/g, noun);
@@ -1109,6 +1473,7 @@ function feedbackMessage(result) {
     const options = FEEDBACK[3];
     return fill(options[Math.floor(Math.random() * options.length)]);
   }
+  if (result.orderHint) return fill(FEEDBACK.order);
   const target = [SCORE_THRESHOLDS.one, SCORE_THRESHOLDS.two, SCORE_THRESHOLDS.three][result.stars];
   const reason = result.coverage < target.minCoverage ? "coverage" : "overshoot";
   return fill(FEEDBACK[result.stars][reason]);
@@ -1158,7 +1523,75 @@ function sparkle(count) {
 }
 
 /* =====================================================================
- * 8. STARTUP
+ * 8. PROFILES — per-child progress, activities & migration
+ * ===================================================================== */
+
+function createDefaultProfileData(initialProgress = {}) {
+  return {
+    progress: initialProgress && typeof initialProgress === "object" ? { ...initialProgress } : {},
+    activities: {
+      match: { rounds: 0, stars: 0 },
+      count: { stars: 0 },
+      patterns: { stars: 0, level: 0 },
+      missingLevel: "ten",
+    },
+    stickers: [],
+  };
+}
+
+/**
+ * Load profiles from STORAGE_KEYS.profiles. If empty, migrate any existing
+ * legacy progress from STORAGE_KEYS.progress into Profile 1 without deleting
+ * or overwriting the legacy key. Idempotent: subsequent runs see list.length > 0.
+ */
+function migrateOrLoadProfiles() {
+  const existing = store.read(STORAGE_KEYS.profiles, null);
+  if (existing && Array.isArray(existing.list) && existing.list.length > 0 && existing.byProfile) {
+    if (!existing.byProfile[existing.activeId]) {
+      existing.activeId = existing.list[0].id;
+    }
+    return existing;
+  }
+
+  const legacy = store.read(STORAGE_KEYS.progress, null);
+  const initialProgress = legacy && typeof legacy === "object" && !Array.isArray(legacy) ? { ...legacy } : {};
+  const id = "p1";
+  const migrated = {
+    list: [{ id, name: "My tracing", emoji: "🧒", createdAt: Date.now() }],
+    activeId: id,
+    byProfile: {
+      [id]: createDefaultProfileData(initialProgress),
+    },
+  };
+  store.write(STORAGE_KEYS.profiles, migrated);
+  return migrated;
+}
+
+let profilesState = null;
+
+function ensureProfiles() {
+  if (!profilesState) profilesState = migrateOrLoadProfiles();
+  return profilesState;
+}
+
+function saveProfiles() {
+  store.write(STORAGE_KEYS.profiles, ensureProfiles());
+}
+
+function activeProfileData() {
+  const data = ensureProfiles();
+  if (!data.byProfile[data.activeId]) {
+    data.byProfile[data.activeId] = createDefaultProfileData();
+  }
+  return data.byProfile[data.activeId];
+}
+
+function progressOfActiveProfile() {
+  return activeProfileData().progress;
+}
+
+/* =====================================================================
+ * 9. STARTUP
  * ===================================================================== */
 
 function undo() {
@@ -1241,6 +1674,7 @@ function registerServiceWorker() {
   });
 }
 
+ensureProfiles();
 Speech.init();
 wireEvents();
 route();

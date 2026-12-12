@@ -20,13 +20,13 @@
   - Verify: open `#/set/upper/0` (A); the green dot sits at the apex; `#/set/numbers/5` and `#/set/lower/24` (y) show it; `#/set/numbers/42` and Tamil words show none.
   - _Requirements: R1.1, R1.2, R1.5_
 
-- [ ] 3. Ordered Show-me animation
+- [x] 3. Ordered Show-me animation
   - Files: `app.js`, `sw.js`.
   - What to do: Replace the whole-glyph pulse with a moving dot along `STROKE_DATA` waypoints, in order, with pauses between strokes; pulse remains the fallback for data-less characters.
   - Verify: "Show me" on "A" walks the dot down-left stroke, then down-right, then across, at a followable pace; on "42" the old pulse appears; reduced-motion users get the static guide + dot.
   - _Requirements: R1.3, R1.5_
 
-- [ ] 4. Order/direction scoring with gentle cap
+- [x] 4. Order/direction scoring with gentle cap
   - Files: `app.js` (`ScoringCore.orderScore`, `FEEDBACK` gains the order hint), `sw.js`.
   - What to do: Implement `orderScore` (nearest start/end matching per reference stroke, sequence and direction fractions). Star rule: if shape scores 1 star or more and order or direction is wrong, cap at exactly 1 star with the hint; if shape scores 0, unchanged. Hint priority: order/direction → band → coverage.
   - Verify on phone: trace "A" shape-correctly but strokes in reverse order → 1 star + hint, no failure tone; same trace in correct order → 3 stars possible; "42" unaffected.
@@ -36,7 +36,7 @@
 
 ## Phase 2: R5 profiles, parent mode, ACTIVITIES, authoring
 
-- [ ] 5. Profile model + migration
+- [x] 5. Profile model + migration
   - Files: `app.js` (new section 8 PROFILES; `STORAGE_KEYS.profiles`; `progressOfActiveProfile()` indirection for `starsOf`/`saveStars`), `sw.js`.
   - What to do: Migration: on startup, if profiles are empty and the legacy progress key has data, create profile 1 and copy progress in. Old key kept. Profile data shape: byProfile[<id>] = { progress, activities: { match, count, patterns, missingLevel }, stickers: [] }; activity toggles and sound live in the global settings key.
   - Verify: before updating, earn stars in v1; update; stars appear under the first profile; trace again — new stars accumulate; DevTools → Application → localStorage shows the new key and the untouched old one.
