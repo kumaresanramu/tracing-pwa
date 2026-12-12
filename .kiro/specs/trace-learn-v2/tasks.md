@@ -61,8 +61,8 @@
   - _Requirements: R5.5, R5.6_
 
 - [ ] 9. Review Latin data and author 12 Tamil vowels
-  - Files: `app.js` (hidden `#/author` route; refined Latin entries; 12 Tamil vowel entries), `sw.js`.
-  - What to do: Build the trace-per-stroke recorder that emits rounded, paste-ready JSON in line space (authored with mid = 0.5). Review all 62 seeded Latin glyphs. Author அ … ஔ per whole grapheme. Requires the parent gate (task 7).
+  - Files: `app.js` (hidden `#/author` route with vowel picker, Undo, Preview, Save to localStorage, Copy all JSON; linear 0..1 cap/digit y-mapping; Tamil stroke data removed until verified), `review.html` (all 62 Latin glyphs with numbered strokes and direction arrows), `sw.js`.
+  - What to do: Review all 62 Latin glyphs on `review.html` and fix any misaligned strokes. Author அ … ஔ per whole grapheme in `#/author` and paste into `STROKE_DATA`. Requires the parent gate (task 7).
   - Verify: every A–Z, a–z, 0–9 and Tamil vowel trace screen shows a start dot and an ordered animation; spot-check on a real phone: A, a, g, y, S, 3, 7, அ, ஔ all trace well and reach 3 stars when done correctly.
   - _Requirements: R1.1_
 

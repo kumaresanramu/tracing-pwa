@@ -11,7 +11,7 @@
  * (GitHub Pages) as well as from the site root (Netlify).
  * ===================================================================== */
 
-const CACHE = "trace-v12";
+const CACHE = "trace-v13";
 
 /** App shell, relative to the service worker's location (its scope). */
 const APP_FILES = [

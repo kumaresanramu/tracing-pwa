@@ -106,6 +106,7 @@ const STORAGE_KEYS = {
   progress: "traceLearn.progress.v1",
   settings: "traceLearn.settings.v1",
   profiles: "traceLearn.profiles.v1",
+  authored: "traceLearn.authored.v1",
 };
 
 /* =====================================================================
@@ -245,19 +246,6 @@ const STROKE_DATA = {
   "7": { strokes: [ [[0.1,0],[0.9,0],[0.4,1]] ] },
   "8": { strokes: [ [[0.5,0],[0.397,0.021],[0.309,0.079],[0.251,0.167],[0.23,0.27],[0.251,0.373],[0.309,0.461],[0.397,0.519],[0.5,0.54],[0.63,0.558],[0.74,0.607],[0.814,0.682],[0.84,0.77],[0.814,0.858],[0.74,0.933],[0.63,0.982],[0.5,1],[0.37,0.982],[0.26,0.933],[0.186,0.858],[0.16,0.77],[0.186,0.682],[0.26,0.607],[0.37,0.558],[0.5,0.54]] ] },
   "9": { strokes: [ [[0.8,0.28],[0.77,0.159],[0.687,0.061],[0.567,0.007],[0.433,0.007],[0.313,0.061],[0.23,0.159],[0.2,0.28],[0.23,0.401],[0.313,0.499],[0.433,0.553],[0.567,0.553],[0.687,0.499],[0.77,0.401],[0.8,0.28]], [[0.8,0.28],[0.8,0.6],[0.7,0.88],[0.45,1]] ] },
-  // UNVERIFIED: Tamil vowel strokes below need owner review with #/author
-  "அ": { strokes: [ [[0.45,0.45],[0.35,0.35],[0.45,0.25],[0.55,0.35],[0.45,0.45],[0.3,0.65],[0.4,0.88],[0.6,0.9],[0.7,0.72],[0.65,0.5],[0.85,0.5],[0.85,0.95]] ] },
-  "ஆ": { strokes: [ [[0.42,0.45],[0.32,0.35],[0.42,0.25],[0.52,0.35],[0.42,0.45],[0.28,0.65],[0.38,0.88],[0.56,0.9],[0.66,0.72],[0.62,0.5],[0.8,0.5],[0.8,0.95]], [[0.8,0.95],[0.65,0.98],[0.55,0.88]] ] },
-  "இ": { strokes: [ [[0.35,0.35],[0.45,0.22],[0.6,0.28],[0.55,0.45],[0.35,0.55],[0.25,0.75],[0.4,0.92],[0.65,0.88],[0.75,0.65],[0.7,0.4],[0.85,0.35]] ] },
-  "ஈ": { strokes: [ [[0.25,0.2],[0.25,0.95]], [[0.25,0.2],[0.85,0.2],[0.85,0.95]], [[0.45,0.5],[0.55,0.4],[0.65,0.5],[0.55,0.6],[0.45,0.5]] ] },
-  "உ": { strokes: [ [[0.4,0.38],[0.3,0.28],[0.42,0.18],[0.58,0.24],[0.55,0.42],[0.32,0.55],[0.25,0.78],[0.45,0.92],[0.78,0.92]] ] },
-  "ஊ": { strokes: [ [[0.35,0.38],[0.25,0.28],[0.37,0.18],[0.53,0.24],[0.5,0.42],[0.28,0.55],[0.22,0.78],[0.42,0.92],[0.75,0.92]], [[0.65,0.2],[0.85,0.2],[0.75,0.45],[0.88,0.55]] ] },
-  "எ": { strokes: [ [[0.55,0.42],[0.45,0.32],[0.55,0.22],[0.65,0.32],[0.55,0.42],[0.35,0.55],[0.28,0.82],[0.5,0.92],[0.8,0.92]] ] },
-  "ஏ": { strokes: [ [[0.55,0.42],[0.45,0.32],[0.55,0.22],[0.65,0.32],[0.55,0.42],[0.35,0.55],[0.28,0.82],[0.5,0.92],[0.8,0.92],[0.8,0.5]] ] },
-  "ஐ": { strokes: [ [[0.35,0.42],[0.25,0.32],[0.35,0.22],[0.45,0.32],[0.35,0.42],[0.22,0.62],[0.32,0.88],[0.52,0.9],[0.65,0.7],[0.75,0.5],[0.88,0.65],[0.82,0.9]] ] },
-  "ஒ": { strokes: [ [[0.45,0.35],[0.35,0.25],[0.45,0.18],[0.55,0.25],[0.45,0.35],[0.3,0.55],[0.35,0.82],[0.55,0.88],[0.72,0.75],[0.75,0.5],[0.6,0.45],[0.65,0.95]] ] },
-  "ஓ": { strokes: [ [[0.42,0.35],[0.32,0.25],[0.42,0.18],[0.52,0.25],[0.42,0.35],[0.28,0.55],[0.32,0.82],[0.52,0.88],[0.68,0.75],[0.72,0.5],[0.58,0.45],[0.62,0.95]], [[0.62,0.95],[0.82,0.92],[0.85,0.78]] ] },
-  "ஔ": { strokes: [ [[0.35,0.35],[0.25,0.25],[0.35,0.18],[0.45,0.25],[0.35,0.35],[0.22,0.55],[0.26,0.82],[0.44,0.88],[0.56,0.75],[0.58,0.5],[0.48,0.45],[0.52,0.95]], [[0.68,0.4],[0.85,0.4],[0.75,0.65],[0.88,0.75],[0.72,0.92]] ] },
 };
 
 /* =====================================================================
@@ -316,15 +304,19 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 /* ---------- Stroke-data helpers & line-space → board mapper ---------- */
 
 function strokesFor(char) {
+  const authored = store.read(STORAGE_KEYS.authored, {});
+  if (Object.prototype.hasOwnProperty.call(authored, char)) return authored[char];
   return Object.prototype.hasOwnProperty.call(STROKE_DATA, char) ? STROKE_DATA[char] : null;
 }
 
 /** Map a single [x, y] waypoint from line space into board pixel coordinates. */
 function mapLinePoint([lx, ly], layout) {
   const x = layout.glyphLeft + lx * layout.glyphWidth;
-  const { top, mid, base, size } = layout;
+  const { top, mid, base, size, isCapOrDigit } = layout;
   let y;
-  if (ly <= 0.5) {
+  if (isCapOrDigit) {
+    y = top + ly * (base - top);
+  } else if (ly <= 0.5) {
     y = top + (ly / 0.5) * (mid - top);
   } else if (ly <= 1) {
     y = mid + ((ly - 0.5) / 0.5) * (base - mid);
@@ -332,6 +324,24 @@ function mapLinePoint([lx, ly], layout) {
     y = base + ((ly - 1) / 0.5) * (size * LAYOUT.descenderGap);
   }
   return { x, y };
+}
+
+/** Exact inverse of mapLinePoint: board pixel (px, py) -> rounded [lx, ly] in line space. */
+function boardToLinePoint(px, py, layout) {
+  const { glyphLeft, glyphWidth, top, mid, base, size, isCapOrDigit } = layout;
+  const lx = (px - glyphLeft) / Math.max(1, glyphWidth);
+  let ly;
+  if (isCapOrDigit) {
+    ly = (py - top) / Math.max(1, base - top);
+  } else if (py <= mid) {
+    ly = 0.5 * ((py - top) / Math.max(1, mid - top));
+  } else if (py <= base) {
+    ly = 0.5 + 0.5 * ((py - mid) / Math.max(1, base - mid));
+  } else {
+    ly = 1 + 0.5 * ((py - base) / Math.max(1, size * LAYOUT.descenderGap));
+  }
+  const r3 = (n) => Math.round(n * 1000) / 1000;
+  return [r3(lx), r3(ly)];
 }
 
 /** Map all strokes of a STROKE_DATA entry into board pixel coordinates. */
@@ -890,33 +900,41 @@ function renderParentSettings() {
   );
 }
 
-/** Hidden #/author mode: trace strokes on the board and emit rounded line-space JSON. */
+/** Hidden #/author mode: pick a character, trace strokes, undo, preview, save, copy all JSON. */
 function showAuthor() {
-  const set = CONTENT_SETS[0];
-  showTrace(set, 0);
-  const msg = $("fb-msg");
-  const detail = $("fb-detail");
-  const fb = $("feedback");
-  const emit = () => {
+  const vowelSet = CONTENT_SETS.find((s) => s.id === "tamil-vowels") || CONTENT_SETS[0];
+  showTrace(vowelSet, 0);
+
+  const buildEntry = () => {
     const L = state.layout;
-    const toLineY = (py) => {
-      if (py <= L.mid) return 0.5 * ((py - L.top) / Math.max(1, L.mid - L.top));
-      if (py <= L.base) return 0.5 + 0.5 * ((py - L.mid) / Math.max(1, L.base - L.mid));
-      return 1 + 0.5 * ((py - L.base) / Math.max(1, L.size * LAYOUT.descenderGap));
-    };
-    const r3 = (n) => Math.round(n * 1000) / 1000;
     const strokes = state.strokes.map((s) =>
-      s.points.map((p) => [
-        r3((p.x * L.size - L.glyphLeft) / Math.max(1, L.glyphWidth)),
-        r3(toLineY(p.y * L.size)),
-      ])
+      s.points.map((p) => boardToLinePoint(p.x * L.size, p.y * L.size, L))
     );
-    const json = JSON.stringify({ [currentItem().text]: { strokes } });
-    msg.textContent = "Authoring JSON (copy below):";
-    detail.replaceChildren(el("pre", { style: "user-select:all;white-space:pre-wrap;font-size:0.75rem;text-align:left;" }, json));
-    fb.hidden = false;
+    return { strokes };
   };
-  $("btn-check").onclick = emit;
+
+  const saveCurrent = () => {
+    const authored = store.read(STORAGE_KEYS.authored, {});
+    authored[currentItem().text] = buildEntry();
+    store.write(STORAGE_KEYS.authored, authored);
+    renderBackground();
+  };
+
+  $("btn-check").onclick = () => {
+    saveCurrent();
+    const authored = store.read(STORAGE_KEYS.authored, {});
+    $("fb-msg").textContent = `Saved "${currentItem().text}" (${Object.keys(authored).length} total)`;
+    $("fb-detail").replaceChildren(
+      el("pre", { style: "user-select:all;white-space:pre-wrap;font-size:0.75rem;text-align:left;max-height:140px;overflow:auto;" },
+        JSON.stringify(authored, null, 2)),
+      el("button", {
+        className: "mini-btn",
+        type: "button",
+        onclick: () => navigator.clipboard?.writeText(JSON.stringify(authored)),
+      }, "Copy all JSON")
+    );
+    $("feedback").hidden = false;
+  };
 }
 
 /* ---------- Picker ---------- */
@@ -1164,7 +1182,8 @@ function computeLayout(text, script, size) {
     : (top + base) / 2;
 
   const brush = clamp(fontPx * LAYOUT.brushEm, size * LAYOUT.brushMin, size * LAYOUT.brushMax);
-  return { font: fontString(script, fontPx), fontPx, x, y: base, glyphLeft, glyphWidth, top, mid, base, brush, size };
+  const isCapOrDigit = /^[A-Z0-9]$/.test(text);
+  return { font: fontString(script, fontPx), fontPx, x, y: base, glyphLeft, glyphWidth, top, mid, base, brush, size, isCapOrDigit };
 }
 
 /* ---------- Background: guides + faint character (+ "Show me" highlight) ---------- */

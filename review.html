@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Trace &amp; Learn — Stroke Data Review</title>
+  <link rel="stylesheet" crossorigin="anonymous"
+        href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" />
+  <style>
+    body { font-family: "Fredoka", system-ui, sans-serif; background: #fff8e7; color: #3b2f5c; margin: 16px; }
+    h1 { margin: 0 0 12px; font-size: 1.4rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+    .card { background: #fff; border-radius: 14px; padding: 8px; box-shadow: 0 3px 10px rgba(59,47,92,0.08); text-align: center; }
+    canvas { width: 140px; height: 140px; display: block; margin: 0 auto; }
+    .lbl { font-weight: 700; margin-top: 4px; font-size: 0.95rem; }
+  </style>
+</head>
+<body>
+  <h1>Stroke Data Review (A–Z, a–z, 0–9)</h1>
+  <div id="grid" class="grid"></div>
+  <script src="./app.js"></script>
+  <script>
+    const grid = document.getElementById("grid");
+    const chars = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ", ..."abcdefghijklmnopqrstuvwxyz", ..."0123456789"];
+    const S = 140;
+    const COLOURS = ["#FF4F9A", "#2EC4B6", "#4D96FF", "#FF8A1F", "#9B5DE5", "#22B573"];
+
+    document.fonts.ready.then(() => {
+      for (const ch of chars) {
+        const card = document.createElement("div");
+        card.className = "card";
+        const c = document.createElement("canvas");
+        c.width = c.height = S * 2;
+        const ctx = c.getContext("2d");
+        ctx.scale(2, 2);
+
+        const L = computeLayout(ch, "latin", S);
+        // Guide lines
+        for (const [y, col] of [[L.top, "#4d96ff66"], [L.mid, "#f15bb566"], [L.base, "#2ec4b6aa"]]) {
+          ctx.strokeStyle = col;
+          ctx.beginPath(); ctx.moveTo(6, y); ctx.lineTo(S - 6, y); ctx.stroke();
+        }
+        // Faint glyph
+        ctx.font = L.font;
+        ctx.fillStyle = "rgba(155, 93, 229, 0.16)";
+        ctx.fillText(ch, L.x, L.y);
+
+        const sd = strokesFor(ch);
+        if (sd) {
+          const mapped = mapStrokesToBoard(sd, L);
+          mapped.strokes.forEach((pts, idx) => {
+            const col = COLOURS[idx % COLOURS.length];
+            ctx.strokeStyle = col;
+            ctx.fillStyle = col;
+            ctx.lineWidth = 2.5;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(pts[0].x, pts[0].y);
+            for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+            ctx.stroke();
+
+            // Direction arrow at end
+            if (pts.length >= 2) {
+              const a = pts[pts.length - 2], b = pts[pts.length - 1];
+              const ang = Math.atan2(b.y - a.y, b.x - a.x);
+              ctx.beginPath();
+              ctx.moveTo(b.x, b.y);
+              ctx.lineTo(b.x - 6 * Math.cos(ang - 0.5), b.y - 6 * Math.sin(ang - 0.5));
+              ctx.lineTo(b.x - 6 * Math.cos(ang + 0.5), b.y - 6 * Math.sin(ang + 0.5));
+              ctx.closePath();
+              ctx.fill();
+            }
+
+            // Stroke number at start
+            ctx.fillStyle = "#fff";
+            ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, 6.5, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = col;
+            ctx.font = "bold 9px sans-serif";
+            ctx.textAlign = "center"; ctx.textBaseline = "middle";
+            ctx.fillText(String(idx + 1), pts[0].x, pts[0].y);
+            ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+          });
+        }
+
+        const lbl = document.createElement("div");
+        lbl.className = "lbl";
+        lbl.textContent = `${ch} (${sd ? sd.strokes.length : 0})`;
+        card.append(c, lbl);
+        grid.append(card);
+      }
+    });
+  </script>
+</body>
+</html>
