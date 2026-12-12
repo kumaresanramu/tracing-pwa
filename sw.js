@@ -11,7 +11,7 @@
  * (GitHub Pages) as well as from the site root (Netlify).
  * ===================================================================== */
 
-const CACHE = "trace-v5";
+const CACHE = "trace-v6";
 
 /** App shell, relative to the service worker's location (its scope). */
 const APP_FILES = [
@@ -38,7 +38,7 @@ self.addEventListener("install", (event) => {
     (async () => {
       const cache = await caches.open(CACHE);
       // App files must all succeed, otherwise the install fails and retries later.
-      await cache.addAll(APP_FILES);
+      await cache.addAll(APP_FILES.map((u) => new Request(u, { cache: "reload" })));
       // Fonts are best-effort: if this first visit is offline-ish we still install,
       // and the fetch handler below will cache fonts the next time they load.
       try {
@@ -76,7 +76,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
-      await Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)));
+      await Promise.all(keys.filter((key) => key.startsWith("trace-") && key !== CACHE).map((key) => caches.delete(key)));
       await self.clients.claim();
     })()
   );
@@ -108,7 +108,7 @@ self.addEventListener("fetch", (event) => {
         const response = await fetch(request);
         // Cache successful (or opaque cross-origin font) responses for next time.
         if (response.ok || response.type === "opaque") {
-          cache.put(request, response.clone());
+          cache.put(request, response.clone()).catch(() => {});
         }
         return response;
       } catch (err) {
