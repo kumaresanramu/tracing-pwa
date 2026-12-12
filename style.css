@@ -585,3 +585,27 @@ button:focus-visible, input:focus-visible + .switch-track {
   box-shadow: 0 2px 0 rgba(59, 47, 92, 0.12);
 }
 .mini-btn.danger { background: var(--coral); color: #fff; }
+
+
+/* ------------------------------ ACTIVITIES GRID ------------------------------ */
+.activity-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 12px;
+  margin: 4px 0 18px;
+}
+.activity-btn {
+  min-height: 76px;
+  padding: 12px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 1rem;
+}
+.activity-btn .a-emoji { font-size: 1.6rem; line-height: 1; }

@@ -374,6 +374,15 @@ function tamilWordItems(list) {
   }));
 }
 
+/** Activities registry (drives home buttons, parent toggles, and route guards). */
+const ACTIVITIES = [
+  { id: "missing", route: "#/missing", label: "Missing numbers", emoji: "🐛", defaultEnabled: true },
+  { id: "colour", route: "#/colour", label: "Colour by number", emoji: "🎨", defaultEnabled: true },
+  { id: "match", route: "#/match", label: "Sound match", emoji: "🔊", defaultEnabled: true },
+  { id: "count", route: "#/count", label: "Count & write", emoji: "🔢", defaultEnabled: true },
+  { id: "patterns", route: "#/patterns", label: "Patterns & shapes", emoji: "🧩", defaultEnabled: true },
+];
+
 /** Home-screen buttons, in order. */
 const CONTENT_SETS = [
   { id: "upper", name: "Capital Letters", glyphs: "ABC", script: "latin", noun: "letter", colour: "#FF6B6B", items: letterItems(UPPERCASE, true) },
@@ -528,6 +537,11 @@ function route() {
   if (parts[0] === "profiles") return showProfiles();
   if (parts[0] === "parent") return showParent();
 
+  const act = ACTIVITIES.find((a) => a.id === parts[0]);
+  if (act && !isActivityEnabled(act.id)) {
+    return showHome();
+  }
+
   if (parts.length === 0) {
     if (!profilePickedThisLaunch && ensureProfiles().list.length >= 2) {
       return showProfiles();
@@ -572,6 +586,22 @@ function showHome() {
       ]);
     })
   );
+  const actGrid = $("activity-grid");
+  if (actGrid) {
+    actGrid.replaceChildren(
+      ...ACTIVITIES.filter((a) => isActivityEnabled(a.id)).map((a) =>
+        el("button", {
+          className: "activity-btn",
+          type: "button",
+          onclick: () => navigate(a.route),
+        }, [
+          el("span", { className: "a-emoji" }, a.emoji),
+          el("span", {}, a.label),
+        ])
+      )
+    );
+  }
+
   updateSoundButton();
   const prof = ensureProfiles();
   const active = prof.list.find((p) => p.id === prof.activeId) || prof.list[0];
@@ -685,7 +715,23 @@ function renderParentSettings() {
     settings.sound = !settings.sound;
     saveSettings();
     if (!settings.sound) Speech.stop();
-    updateSoundButton();
+    const actGrid = $("activity-grid");
+  if (actGrid) {
+    actGrid.replaceChildren(
+      ...ACTIVITIES.filter((a) => isActivityEnabled(a.id)).map((a) =>
+        el("button", {
+          className: "activity-btn",
+          type: "button",
+          onclick: () => navigate(a.route),
+        }, [
+          el("span", { className: "a-emoji" }, a.emoji),
+          el("span", {}, a.label),
+        ])
+      )
+    );
+  }
+
+  updateSoundButton();
     soundBtn.textContent = settings.sound ? "🔊 Sound on" : "🔇 Sound off";
   };
 
@@ -1835,7 +1881,23 @@ function wireEvents() {
     settings.sound = !settings.sound;
     saveSettings();
     if (!settings.sound) Speech.stop();
-    updateSoundButton();
+    const actGrid = $("activity-grid");
+  if (actGrid) {
+    actGrid.replaceChildren(
+      ...ACTIVITIES.filter((a) => isActivityEnabled(a.id)).map((a) =>
+        el("button", {
+          className: "activity-btn",
+          type: "button",
+          onclick: () => navigate(a.route),
+        }, [
+          el("span", { className: "a-emoji" }, a.emoji),
+          el("span", {}, a.label),
+        ])
+      )
+    );
+  }
+
+  updateSoundButton();
   });
 
   // Picker
