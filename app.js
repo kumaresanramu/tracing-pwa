@@ -1353,10 +1353,12 @@ function interpolateStep(step, u) {
 function showMe() {
   stopShowMe();
   const item = currentItem();
+  console.log("[showme] start", { text: item.text, size: state.size, hidden: screens.trace.hidden });
   Speech.speak(item.speak);
 
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const sd = strokesFor(item.text);
+  console.log("[showme] config", { hasStrokeData: !!sd, reducedMotion });
 
   if (reducedMotion) {
     if (sd && sd.strokes.length > 0) {
@@ -1373,11 +1375,18 @@ function showMe() {
   if (sd && sd.strokes.length > 0) {
     const layout = state.layout || computeLayout(item.text, state.set.script, state.size);
     const { mapped, steps, totalMs } = buildShowMeSteps(sd, layout);
+    console.log("[showme] ordered", { strokes: steps.length, totalMs });
     const start = performance.now();
+    let loggedFirstFrame = false;
 
     const frame = (now) => {
-      const elapsed = now - start;
+      const elapsed = Math.max(0, now - start);
+      if (!loggedFirstFrame) {
+        loggedFirstFrame = true;
+        console.log("[showme] first frame", { elapsed, totalMs, hidden: screens.trace.hidden });
+      }
       if (elapsed >= totalMs || screens.trace.hidden) {
+        console.log("[showme] done", { elapsed, hidden: screens.trace.hidden });
         state.showMeFrame = 0;
         renderBackground();
         return;
@@ -1407,17 +1416,18 @@ function showMe() {
   }
 
   // Fallback for characters without STROKE_DATA: whole-glyph pulse.
+  console.log("[showme] pulse fallback", { text: item.text });
   const start = performance.now();
   const DURATION = 2700; // three pulses
   const frame = (now) => {
-    const p = (now - start) / DURATION;
+    const p = Math.max(0, now - start) / DURATION;
     if (p >= 1 || screens.trace.hidden) {
       state.showMeFrame = 0;
       renderBackground();
       return;
     }
     const pulse = 0.5 - 0.5 * Math.cos(p * Math.PI * 2 * 3);
-    renderBackground({ pulse, dashOffset: -(now - start) / 15 });
+    renderBackground({ pulse, dashOffset: -Math.max(0, now - start) / 15 });
     state.showMeFrame = requestAnimationFrame(frame);
   };
   state.showMeFrame = requestAnimationFrame(frame);
