@@ -11,7 +11,8 @@
  *   6. CANVAS ............... sizing, guides, faint character, ink
  *   7. SCORING .............. offscreen mask, coverage / overshoot, stars
  *   8. PROFILES ............. child profiles, migration, active progress
- *   9. STARTUP .............. event wiring, service worker
+ *   9. ACTIVITIES ........... row mode (and upcoming workbook activities)
+ *  10. STARTUP .............. event wiring, service worker
  * ===================================================================== */
 "use strict";
 
@@ -95,6 +96,12 @@ const SPEECH = {
 const FEEDBACK = {
   empty: "Trace the faint {noun} with your finger first!",
   order: "Start at the green dot and follow along!",
+  band: {
+    descender: "Let the tail hang below the line!",
+    ascender: "Stretch up to the top line!",
+    cap: "Stretch up to the top line!",
+    xheight: "Keep it small — the top line is for tall letters!",
+  },
   3: ["Perfect tracing!", "Superstar! Perfect tracing!", "Wow! Perfect tracing!"],
   2: { coverage: "Great job! Cover the faint {noun} a little more.", overshoot: "Great job! Try to stay on the {noun}." },
   1: { coverage: "Good try, cover the faint {noun} more.", overshoot: "Good try! Keep inside the faint {noun}." },
@@ -306,7 +313,34 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 function strokesFor(char) {
   const authored = store.read(STORAGE_KEYS.authored, {});
   if (Object.prototype.hasOwnProperty.call(authored, char)) return authored[char];
-  return Object.prototype.hasOwnProperty.call(STROKE_DATA, char) ? STROKE_DATA[char] : null;
+  if (Object.prototype.hasOwnProperty.call(STROKE_DATA, char)) return STROKE_DATA[char];
+  if (/^\d{2,3}$/.test(char)) {
+    const digits = char.split("");
+    const widths = digits.map((d) => measure(d, "latin").width);
+    const totalW = Math.max(1, widths.reduce((a, b) => a + b, 0));
+    const strokes = [];
+    let xCursor = 0;
+    digits.forEach((d, idx) => {
+      const sd = STROKE_DATA[d];
+      const w = widths[idx];
+      if (sd) {
+        for (const pts of sd.strokes) {
+          strokes.push(pts.map(([lx, ly]) => [(xCursor + lx * w) / totalW, ly]));
+        }
+      }
+      xCursor += w;
+    });
+    return strokes.length ? { strokes } : null;
+  }
+  return null;
+}
+
+/** Vertical placement class for four-line writing mode (R7). */
+function placementOf(char) {
+  if ("gjpqy".includes(char)) return "descender";
+  if ("bdfhklt".includes(char)) return "ascender";
+  if ("acemnorsuvwxz".includes(char)) return "xheight";
+  return "cap";
 }
 
 /** Map a single [x, y] waypoint from line space into board pixel coordinates. */
@@ -344,11 +378,35 @@ function boardToLinePoint(px, py, layout) {
   return [r3(lx), r3(ly)];
 }
 
-/** Map all strokes of a STROKE_DATA entry into board pixel coordinates. */
+/** Catmull-Rom spline smoothing for curved STROKE_DATA polylines (pts.length >= 3). */
+function smoothPolyline(pts, subdiv = 4) {
+  if (pts.length < 3) return pts;
+  const out = [pts[0]];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    for (let s = 1; s <= subdiv; s++) {
+      const t = s / subdiv, t2 = t * t, t3 = t2 * t;
+      out.push({
+        x: 0.5 * ((2 * p1.x) + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+        y: 0.5 * ((2 * p1.y) + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
+      });
+    }
+  }
+  return out;
+}
+
+/** Map all strokes of a STROKE_DATA entry into board pixel coordinates (with curve smoothing). */
 function mapStrokesToBoard(strokeData, layout) {
+  const dots = strokeData.dots || [];
   return {
-    strokes: strokeData.strokes.map((pts) => pts.map((pt) => mapLinePoint(pt, layout))),
-    dots: strokeData.dots || [],
+    strokes: strokeData.strokes.map((pts, idx) => {
+      const mapped = pts.map((pt) => mapLinePoint(pt, layout));
+      return dots.includes(idx) ? mapped : smoothPolyline(mapped, 4);
+    }),
+    dots,
   };
 }
 
@@ -360,7 +418,7 @@ function letterItems(letters, isCapital) {
     const [word, emoji] = LETTER_WORDS[upper];
     return {
       text: ch,
-      caption: [ch, ` · ${upper} for ${word} ${emoji}`],
+      caption: [ch, ` · ${isCapital ? upper : ch} for ${word} ${emoji}`],
       speak: [{ text: `${isCapital ? "Capital" : "Small"} ${upper}. ${upper} for ${word}.`, lang: "english" }],
     };
   });
@@ -399,11 +457,21 @@ function tamilWordItems(list) {
 
 /** Activities registry (drives home buttons, parent toggles, and route guards). */
 const ACTIVITIES = [
+  { id: "write", route: "#/write/upper/0", label: "Write on lines", emoji: "✏️", defaultEnabled: true },
   { id: "missing", route: "#/missing", label: "Missing numbers", emoji: "🐛", defaultEnabled: true },
   { id: "colour", route: "#/colour", label: "Colour by number", emoji: "🎨", defaultEnabled: true },
   { id: "match", route: "#/match", label: "Sound match", emoji: "🔊", defaultEnabled: true },
   { id: "count", route: "#/count", label: "Count & write", emoji: "🔢", defaultEnabled: true },
   { id: "patterns", route: "#/patterns", label: "Patterns & shapes", emoji: "🧩", defaultEnabled: true },
+];
+
+/** Letter families for four-line writing practice (R7.6). */
+const LETTER_FAMILIES = [
+  { id: "descenders", setId: "lower", label: "Tail letters g j p q y", emoji: "🐯", chars: ["g", "j", "p", "q", "y"] },
+  { id: "ascenders", setId: "lower", label: "Tall letters b d f h k l t", emoji: "🏰", chars: ["b", "d", "f", "h", "k", "l", "t"] },
+  { id: "xheight", setId: "lower", label: "Short letters a c e m n o r s u v w x z", emoji: "🐭", chars: ["a", "c", "e", "m", "n", "o", "r", "s", "u", "v", "w", "x", "z"] },
+  { id: "caps", setId: "upper", label: "Big letters A–Z", emoji: "🔠", chars: ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"] },
+  { id: "digits", setId: "numbers", label: "Digits 0–9", emoji: "🔢", chars: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] },
 ];
 
 /** Home-screen buttons, in order. */
@@ -415,6 +483,21 @@ const CONTENT_SETS = [
   { id: "tamil-consonants", name: "Tamil Consonants", nameTa: "மெய் எழுத்துக்கள்", glyphs: "க் ங்", script: "tamil", noun: "letter", colour: "#9B5DE5", items: tamilLetterItems(TAMIL_CONSONANTS) },
   { id: "tamil-words", name: "Tamil Words", nameTa: "சொற்கள்", glyphs: "அம்மா", script: "tamil", noun: "word", colour: "#F15BB5", items: tamilWordItems(TAMIL_WORDS) },
 ];
+
+/** Build a virtual set for a LETTER_FAMILIES entry, preserving each item's underlying ownerSet. */
+function familySetFor(familyId) {
+  const fam = LETTER_FAMILIES.find((f) => f.id === familyId);
+  if (!fam) return null;
+  const items = fam.chars.map((ch) => {
+    for (const s of CONTENT_SETS) {
+      if (s.script !== "latin") continue;
+      const found = s.items.find((it) => it.text === ch);
+      if (found) return Object.assign({}, found, { ownerSet: s });
+    }
+    return { text: ch, caption: [ch], speak: [{ text: ch, lang: "english" }] };
+  });
+  return { id: fam.id, name: fam.label, script: "latin", noun: "letter", items };
+}
 
 /* ---------- Progress & settings ---------- */
 
@@ -529,6 +612,8 @@ const screens = {
   parent: $("screen-parent"),
   review: $("screen-review"),
   picker: $("screen-picker"),
+  row: $("screen-row"),
+  write: $("screen-write"),
   trace: $("screen-trace"),
 };
 let profilePickedThisLaunch = false;
@@ -576,6 +661,21 @@ function route() {
       return showProfiles();
     }
     return showHome();
+  }
+
+  if (parts[0] === "write") {
+    if (!isActivityEnabled("write")) return showHome();
+    const set = CONTENT_SETS.find((s) => s.id === parts[1]) || familySetFor(parts[1]);
+    if (!set) return showHome();
+    const index = clamp(parseInt(parts[2], 10) || 0, 0, set.items.length - 1);
+    return showWrite(set, index);
+  }
+
+  if (parts[0] === "row") {
+    const set = CONTENT_SETS.find((s) => s.id === parts[1]);
+    if (!set) return showHome();
+    const index = clamp(parseInt(parts[2], 10) || 0, 0, set.items.length - 1);
+    return showRow(set, index);
   }
 
   if (parts[0] === "set") {
@@ -1059,6 +1159,29 @@ function renderPicker() {
   $("picker-sub").textContent = (set.nameTa ? `${set.nameTa} · ` : "") + `⭐ ${done} of ${set.items.length} traced`;
   $("number-controls").hidden = !isNumbers;
 
+  const isLatinSet = set.script === "latin";
+  const isLetterSet = set.id !== "numbers" && set.id !== "tamil-words";
+  const actions = $("picker-actions");
+  actions.hidden = !isLatinSet && !isLetterSet;
+  if (!actions.hidden) {
+    $("btn-row-mode").onclick = () => { originPickerHash = pickerHash(set); navigate(`#/row/${set.id}/0`); };
+    const showWriteBtn = isLatinSet && isActivityEnabled("write");
+    $("btn-write-mode").hidden = !showWriteBtn;
+    if (showWriteBtn) $("btn-write-mode").onclick = () => { originPickerHash = pickerHash(set); navigate(`#/write/${set.id}/0`); };
+    const famWrap = $("picker-families");
+    const matchingFams = (showWriteBtn && set.id === "lower") ? LETTER_FAMILIES.filter((f) => f.setId === "lower") : [];
+    famWrap.hidden = matchingFams.length === 0;
+    famWrap.replaceChildren(
+      ...matchingFams.map((fam) =>
+        el("button", {
+          className: "chip",
+          type: "button",
+          onclick: () => { originPickerHash = pickerHash(set); navigate(`#/write/${fam.id}/0`); },
+        }, `${fam.emoji} ${fam.label}`)
+      )
+    );
+  }
+
   let start = 0;
   let end = set.items.length - 1;
 
@@ -1271,7 +1394,7 @@ function computeLayout(text, script, size) {
     : (top + base) / 2;
 
   const brush = clamp(fontPx * LAYOUT.brushEm, size * LAYOUT.brushMin, size * LAYOUT.brushMax);
-  const isCapOrDigit = /^[A-Z0-9]$/.test(text);
+  const isCapOrDigit = /^[A-Z0-9]+$/.test(text);
   return { font: fontString(script, fontPx), fontPx, x, y: base, glyphLeft, glyphWidth, top, mid, base, brush, size, isCapOrDigit };
 }
 
@@ -1458,77 +1581,70 @@ function interpolateStep(step, u) {
   return { dot: last, activePts };
 }
 
-function showMe() {
+function playShowMe(item, layout, onFrame, isHidden) {
   stopShowMe();
-  const item = currentItem();
   Speech.speak(item.speak);
-
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const sd = strokesFor(item.text);
 
   if (reducedMotion) {
     if (sd && sd.strokes.length > 0) {
-      const layout = state.layout || computeLayout(item.text, state.set.script, state.size);
       const mapped = mapStrokesToBoard(sd, layout);
-      renderBackground({ ordered: { completedStrokes: mapped.strokes, activePts: null, dot: mapped.strokes[0][0] } });
+      onFrame({ ordered: { completedStrokes: mapped.strokes, activePts: null, dot: mapped.strokes[0][0] } });
     } else {
-      renderBackground({ pulse: 0.75, dashOffset: 0 });
+      onFrame({ pulse: 0.75, dashOffset: 0 });
     }
-    setTimeout(() => { if (!screens.trace.hidden) renderBackground(); }, 1500);
+    setTimeout(() => { if (!isHidden()) onFrame(null); }, 1500);
     return;
   }
 
   if (sd && sd.strokes.length > 0) {
-    const layout = state.layout || computeLayout(item.text, state.set.script, state.size);
     const { mapped, steps, totalMs } = buildShowMeSteps(sd, layout);
     const start = performance.now();
-
     const frame = (now) => {
       const elapsed = Math.max(0, now - start);
-      if (elapsed >= totalMs || screens.trace.hidden) {
+      if (elapsed >= totalMs || isHidden()) {
         state.showMeFrame = 0;
-        renderBackground();
+        onFrame(null);
         return;
       }
-
       let stepIdx = steps.findIndex((s) => elapsed < s.startMs + s.duration + s.pause);
       if (stepIdx < 0) stepIdx = steps.length - 1;
       const step = steps[stepIdx];
       const inPause = elapsed >= step.startMs + step.duration;
-
       if (inPause) {
-        renderBackground({
-          ordered: { completedStrokes: mapped.strokes.slice(0, stepIdx + 1), activePts: null, dot: null },
-        });
+        onFrame({ ordered: { completedStrokes: mapped.strokes.slice(0, stepIdx + 1), activePts: null, dot: null } });
       } else {
         const u = (elapsed - step.startMs) / step.duration;
         const { dot, activePts } = interpolateStep(step, u);
-        renderBackground({
-          ordered: { completedStrokes: mapped.strokes.slice(0, stepIdx), activePts, dot },
-        });
+        onFrame({ ordered: { completedStrokes: mapped.strokes.slice(0, stepIdx), activePts, dot } });
       }
       state.showMeFrame = requestAnimationFrame(frame);
     };
-
     state.showMeFrame = requestAnimationFrame(frame);
     return;
   }
 
-  // Fallback for characters without STROKE_DATA: whole-glyph pulse.
   const start = performance.now();
-  const DURATION = 2700; // three pulses
+  const DURATION = 2700;
   const frame = (now) => {
     const p = Math.max(0, now - start) / DURATION;
-    if (p >= 1 || screens.trace.hidden) {
+    if (p >= 1 || isHidden()) {
       state.showMeFrame = 0;
-      renderBackground();
+      onFrame(null);
       return;
     }
     const pulse = 0.5 - 0.5 * Math.cos(p * Math.PI * 2 * 3);
-    renderBackground({ pulse, dashOffset: -Math.max(0, now - start) / 15 });
+    onFrame({ pulse, dashOffset: -Math.max(0, now - start) / 15 });
     state.showMeFrame = requestAnimationFrame(frame);
   };
   state.showMeFrame = requestAnimationFrame(frame);
+}
+
+function showMe() {
+  const item = currentItem();
+  const layout = state.layout || computeLayout(item.text, state.set.script, state.size);
+  playShowMe(item, layout, (hl) => renderBackground(hl), () => screens.trace.hidden);
 }
 
 function stopShowMe() {
@@ -1884,6 +2000,73 @@ const ScoringCore = (() => {
     };
   }
 
+  /** Distance from point p to segment a-b. */
+  function distToSeg(p, a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    if (len2 === 0) return Math.hypot(p.x - a.x, p.y - a.y);
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+    return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+  }
+
+  /** Pure path-based scoring: childStrokes (0..1) vs refStrokes (0..size). */
+  function pathScore(childStrokes, refStrokes, tolerance, size = 1) {
+    if (!childStrokes.length || !refStrokes.length) return { empty: true, coverage: 0, overshoot: 0, stars: 0 };
+    const samples = [];
+    for (const s of childStrokes) {
+      for (const p of s.points) samples.push({ x: p.x * size, y: p.y * size });
+    }
+    if (samples.length < 3) return { empty: true, coverage: 0, overshoot: 0, stars: 0 };
+
+    let nearCount = 0;
+    for (const pt of samples) {
+      let minD = Infinity;
+      for (const ref of refStrokes) {
+        if (ref.length === 1) minD = Math.min(minD, Math.hypot(pt.x - ref[0].x, pt.y - ref[0].y));
+        for (let i = 1; i < ref.length; i++) minD = Math.min(minD, distToSeg(pt, ref[i - 1], ref[i]));
+      }
+      if (minD <= tolerance) nearCount++;
+    }
+
+    let refTotal = 0, refCovered = 0;
+    for (const ref of refStrokes) {
+      for (let i = 0; i < ref.length; i++) {
+        refTotal++;
+        const rp = ref[i];
+        if (samples.some((sp) => Math.hypot(sp.x - rp.x, sp.y - rp.y) <= tolerance)) refCovered++;
+      }
+    }
+
+    const coverage = refTotal > 0 ? refCovered / refTotal : 0;
+    const overshoot = 1 - nearCount / samples.length;
+    return { empty: false, coverage, overshoot, stars: starsFor(coverage, overshoot) };
+  }
+
+  /** Check child ink vertical extent against expected placement band. */
+  function bandScore(childStrokes, placement, layout) {
+    if (!childStrokes.length) return { ok: true, hintKey: null };
+    let minY = Infinity, maxY = -Infinity;
+    for (const s of childStrokes) {
+      for (const p of s.points) {
+        const y = p.y * layout.size;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    const { top, mid, base, size } = layout;
+    const descGap = size * LAYOUT.descenderGap;
+    if (placement === "descender" && maxY <= base + descGap * 0.35) {
+      return { ok: false, hintKey: "descender" };
+    }
+    if ((placement === "ascender" || placement === "cap") && minY >= mid - (mid - top) * 0.35) {
+      return { ok: false, hintKey: placement };
+    }
+    if (placement === "xheight" && minY <= top + (mid - top) * 0.4) {
+      return { ok: false, hintKey: "xheight" };
+    }
+    return { ok: true, hintKey: null };
+  }
+
   return {
     maskStrokes,
     maskGlyph,
@@ -1891,6 +2074,8 @@ const ScoringCore = (() => {
     compare,
     starsFor,
     orderScore,
+    pathScore,
+    bandScore,
   };
 })();
 
@@ -2066,8 +2251,651 @@ function progressOfActiveProfile() {
   return activeProfileData().progress;
 }
 
+/** Reusable workbook 4-line renderer: top red, mid blue, baseline blue, bottom red. */
+function renderLines(ctx, { left, right, top, mid, base, bottom, width = 1.5 }) {
+  const lines = [
+    [top, "rgba(229, 57, 53, 0.72)"],
+    [mid, "rgba(30, 136, 229, 0.58)"],
+    [base, "rgba(30, 136, 229, 0.88)"],
+    [bottom, "rgba(229, 57, 53, 0.72)"],
+  ];
+  ctx.save();
+  ctx.lineWidth = width;
+  for (const [y, colour] of lines) {
+    ctx.strokeStyle = colour;
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(right, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Shared labelled action bar for trace, row, and write screens (UI RULE: ACTION BAR). */
+function renderActionBar(container, { undo, startOver, showMe, check, prev, next }, prefix) {
+  container.replaceChildren(
+    el("button", { id: `${prefix}-undo`, className: "tool", type: "button", onclick: undo }, [el("span", { "aria-hidden": "true" }, "↶"), el("b", {}, "Undo")]),
+    el("button", { id: `${prefix}-clear`, className: "tool", type: "button", onclick: startOver }, [el("span", { "aria-hidden": "true" }, "🧽"), el("b", {}, "Start over")]),
+    el("button", { id: `${prefix}-show`, className: "tool", type: "button", onclick: showMe }, [el("span", { "aria-hidden": "true" }, "👀"), el("b", {}, "Show me")]),
+    el("button", { id: `${prefix}-check`, className: "tool tool-check", type: "button", onclick: check }, [el("span", { "aria-hidden": "true" }, "✔"), el("b", {}, "Check")]),
+    el("button", { id: `${prefix}-prev`, className: "tool", type: "button", onclick: prev }, [el("span", { "aria-hidden": "true" }, "◀"), el("b", {}, "Previous")]),
+    el("button", { id: `${prefix}-next`, className: "tool tool-next", type: "button", onclick: next }, [el("span", { "aria-hidden": "true" }, "▶"), el("b", {}, "Next")])
+  );
+  return {
+    setDisabled(name, disabled) {
+      const btn = $(`${prefix}-${name}`);
+      if (btn) btn.disabled = !!disabled;
+    },
+    refreshBar({ hasInk, atStart, atEnd }) {
+      this.setDisabled("undo", !hasInk);
+      this.setDisabled("clear", !hasInk);
+      this.setDisabled("prev", atStart);
+      this.setDisabled("next", atEnd);
+    },
+  };
+}
+
+let rowBar = null;
+let writeBar = null;
+let originPickerHash = "#/";
+
 /* =====================================================================
- * 9. STARTUP
+ * 9. ACTIVITIES — Row mode & Four-line writing mode
+ * ===================================================================== */
+
+const rowState = { set: null, index: 0, width: 0, height: 0, strokes: [], activePointer: null, colourIndex: 0 };
+
+function formatCheckCaption(stars, hint = null) {
+  if (stars === 3) return "⭐⭐⭐ Wonderful! 3 stars";
+  if (stars === 2) return "⭐⭐ Great job! 2 stars";
+  if (stars === 1) return "⭐ Good try! 1 star" + (hint ? ` — ${hint}` : "");
+  return "Let's try again - start at the green dot";
+}
+
+function refreshRowBar() {
+  if (!rowState.set) return;
+  rowBar?.refreshBar({
+    hasInk: rowState.strokes.length > 0,
+    atStart: rowState.index === 0,
+    atEnd: rowState.index === rowState.set.items.length - 1,
+  });
+}
+
+function showRow(set, index) {
+  Speech.stop();
+  rowState.set = set;
+  rowState.index = index;
+  rowState.strokes = [];
+  rowState.activePointer = null;
+  rowState.colourIndex = 0;
+  const item = set.items[index];
+  $("row-title").textContent = item.text;
+  $("row-pos").textContent = `${set.name} · ${index + 1} of ${set.items.length}`;
+  refreshRowBar();
+  $("row-feedback").textContent = item.caption ? item.caption.join("") : "";
+  showScreen("row");
+  fitRowBoard();
+  Speech.speak(item.speak);
+}
+
+function fitRowBoard() {
+  if (screens.row.hidden || !rowState.set) return;
+  const stage = $("row-stage");
+  const w = Math.max(280, Math.floor(stage.clientWidth));
+  const h = clamp(Math.round(w * 0.34), 140, 260);
+  rowState.width = w;
+  rowState.height = h;
+  const board = $("row-board");
+  board.style.width = `${w}px`;
+  board.style.height = `${h}px`;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  for (const id of ["row-bg", "row-ink"]) {
+    const c = $(id);
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(h * dpr);
+    c.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  renderRow();
+  renderRowInk();
+}
+
+function rowGeometry() {
+  const { width: w, height: h } = rowState;
+  const guideW = w * 0.22;
+  const copyW = (w - guideW) / 5;
+  const copySize = Math.min(copyW, h);
+  const yOff = (h - copySize) / 2;
+  return { w, h, guideW, copyW, copySize, yOff };
+}
+
+function renderRowInk() {
+  const { w, h, copySize } = rowGeometry();
+  const ctx = $("row-ink").getContext("2d");
+  ctx.clearRect(0, 0, w, h);
+  if (!rowState.set || !w || !h) return;
+  const item = rowState.set.items[rowState.index];
+  const cL = computeLayout(item.text, rowState.set.script, copySize);
+  const penW = Math.max(4, Math.min(8, (cL.base - cL.top) / 9));
+  for (const s of rowState.strokes) {
+    ctx.strokeStyle = s.colour;
+    ctx.fillStyle = s.colour;
+    ctx.lineWidth = penW;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    const pts = s.points;
+    if (pts.length === 1) {
+      ctx.beginPath();
+      ctx.arc(pts[0].x * w, pts[0].y * h, penW / 2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x * w, pts[0].y * h);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x * w, pts[i].y * h);
+      ctx.stroke();
+    }
+  }
+}
+
+function onRowPointerDown(e) {
+  if (rowState.activePointer !== null || !rowState.set) return;
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  const canvas = $("row-ink");
+  const rect = canvas.getBoundingClientRect();
+  const nx = clamp((e.clientX - rect.left) / rect.width, 0, 1);
+  const ny = clamp((e.clientY - rect.top) / rect.height, 0, 1);
+  const { guideW, copyW, w } = rowGeometry();
+  const px = nx * w;
+  if (px < guideW) return;
+  const copyIndex = clamp(Math.floor((px - guideW) / copyW), 0, 4);
+  e.preventDefault();
+  canvas.setPointerCapture?.(e.pointerId);
+  rowState.activePointer = e.pointerId;
+  $("row-feedback").hidden = true;
+  const colour = COLOURS.strokes[rowState.colourIndex++ % COLOURS.strokes.length];
+  rowState.strokes.push({ copyIndex, colour, points: [{ x: nx, y: ny }] });
+  renderRowInk();
+}
+
+function onRowPointerMove(e) {
+  if (e.pointerId !== rowState.activePointer) return;
+  e.preventDefault();
+  const rect = $("row-ink").getBoundingClientRect();
+  const nx = clamp((e.clientX - rect.left) / rect.width, 0, 1);
+  const ny = clamp((e.clientY - rect.top) / rect.height, 0, 1);
+  const stroke = rowState.strokes[rowState.strokes.length - 1];
+  const last = stroke.points[stroke.points.length - 1];
+  if (Math.hypot((nx - last.x) * rect.width, (ny - last.y) * rect.height) < 1.5) return;
+  stroke.points.push({ x: nx, y: ny });
+  renderRowInk();
+}
+
+function onRowPointerUp(e) {
+  if (e.pointerId !== rowState.activePointer) return;
+  rowState.activePointer = null;
+  renderRowInk();
+  refreshRowBar();
+}
+
+function showBoardFeedback(boardEl, { stars, message, detail = "", onRetry, onNext, nextLabel = "Next ➜" }) {
+  let card = boardEl.querySelector(".feedback");
+  if (!card) {
+    card = el("div", { className: "feedback", role: "status", "aria-live": "polite" });
+    boardEl.append(card);
+  }
+  const retryBtn = el("button", { className: "btn btn-soft", type: "button" }, "↺ Try again");
+  retryBtn.onclick = () => { card.hidden = true; onRetry?.(); };
+  const nextBtn = el("button", { className: "btn btn-go", type: "button", hidden: stars < 1 }, nextLabel);
+  nextBtn.onclick = () => { card.hidden = true; onNext?.(); };
+
+  card.replaceChildren(
+    el("div", { className: "fb-stars", "aria-hidden": "true" },
+      [1, 2, 3].map((i) => el("span", { className: "star" + (i <= stars ? " on" : "") }, "★"))
+    ),
+    el("p", { className: "fb-msg" }, message),
+    el("p", { className: "fb-detail" }, detail),
+    el("div", { className: "fb-actions" }, [retryBtn, nextBtn])
+  );
+  card.hidden = false;
+}
+
+function hideBoardFeedback(boardEl) {
+  const card = boardEl?.querySelector(".feedback");
+  if (card) card.hidden = true;
+}
+
+function checkRow() {
+  try {
+    if (!rowState.set) return;
+    const boardEl = $("row-board");
+    if (rowState.strokes.length === 0) {
+      showBoardFeedback(boardEl, {
+        stars: 0,
+        message: "Trace the faint letter with your finger first!",
+        onRetry: () => hideBoardFeedback(boardEl),
+      });
+      return;
+    }
+    const item = rowState.set.items[rowState.index];
+    const { w, h, guideW, copyW, copySize, yOff } = rowGeometry();
+    const S = SCORING.maskSize;
+    const layout = computeLayout(item.text, rowState.set.script, S);
+    const glyph = ScoringCore.maskGlyph(item.text, layout);
+    const allowed = ScoringCore.maskAllowed(item.text, layout);
+
+    let best = 0;
+    for (let i = 0; i < 5; i++) {
+      const xOff = guideW + i * copyW + (copyW - copySize) / 2;
+      const localStrokes = rowState.strokes
+        .filter((s) => s.copyIndex === i)
+        .map((s) => ({
+          points: s.points.map((p) => ({
+            x: clamp((p.x * w - xOff) / Math.max(1, copySize), 0, 1),
+            y: clamp((p.y * h - yOff) / Math.max(1, copySize), 0, 1),
+          })),
+        }));
+      if (localStrokes.length === 0) continue;
+      const inkThin = ScoringCore.maskStrokes(localStrokes, S, layout.brush);
+      const inkWide = ScoringCore.maskStrokes(localStrokes, S, layout.brush * SCORING.coverageBrushScale);
+      const res = ScoringCore.compare(inkThin, inkWide, glyph, allowed);
+      const stars = res.empty ? 0 : ScoringCore.starsFor(res.coverage, res.overshoot);
+      if (stars > best) best = stars;
+    }
+
+    if (best > 0) saveStars(rowState.set, item, best);
+    const msg = best > 0 ? `Row score: ${formatCheckCaption(best)}` : formatCheckCaption(0);
+    showBoardFeedback(boardEl, {
+      stars: best,
+      message: msg,
+      onRetry: () => { rowState.strokes = []; rowState.colourIndex = 0; renderRowInk(); refreshRowBar(); },
+      onNext: () => { if (rowState.index < rowState.set.items.length - 1) navigate(`#/row/${rowState.set.id}/${rowState.index + 1}`, { replace: true }); },
+    });
+    refreshRowBar();
+    Speech.speak([{ text: msg, lang: "english" }]);
+  } catch (err) {
+    console.error("[checkRow]", err);
+  }
+}
+
+function updateRowButtons() {
+  const empty = rowState.strokes.length === 0;
+  $("row-undo").disabled = empty;
+  $("row-clear").disabled = empty;
+}
+
+function renderRow(highlight = null) {
+  const { set, index, width: w, height: h } = rowState;
+  if (!set || !w || !h) return;
+  const item = set.items[index];
+  const ctx = $("row-bg").getContext("2d");
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = COLOURS.board;
+  ctx.fillRect(0, 0, w, h);
+
+  const guideW = w * 0.22;
+  const copyW = (w - guideW) / 5;
+  const copySize = Math.min(copyW, h);
+
+  // Large guide on the left
+  const gL = computeLayout(item.text, set.script, Math.min(guideW, h));
+  const gxOff = (guideW - gL.size) / 2;
+  const gyOff = (h - gL.size) / 2;
+  ctx.save();
+  ctx.font = gL.font;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = COLOURS.glyphFill;
+  ctx.fillText(item.text, gxOff + gL.x, gyOff + gL.y);
+  ctx.strokeStyle = COLOURS.glyphOutline;
+  ctx.lineWidth = Math.max(1.5, gL.fontPx / 90);
+  ctx.strokeText(item.text, gxOff + gL.x, gyOff + gL.y);
+  if (highlight && highlight.ordered) {
+    const { completedStrokes = [], activePts = null, dot = null } = highlight.ordered;
+    const drawPts = (pts, col, lw) => {
+      if (pts.length === 1) { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(gxOff + pts[0].x, gyOff + pts[0].y, lw / 2, 0, Math.PI * 2); ctx.fill(); return; }
+      ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.beginPath(); ctx.moveTo(gxOff + pts[0].x, gyOff + pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(gxOff + pts[i].x, gyOff + pts[i].y);
+      ctx.stroke();
+    };
+    for (const pts of completedStrokes) drawPts(pts, `rgba(${COLOURS.showMeRGB}, 0.28)`, gL.brush * 0.55);
+    if (activePts && activePts.length) drawPts(activePts, `rgba(${COLOURS.showMeRGB}, 0.65)`, gL.brush * 0.65);
+    if (dot) {
+      ctx.fillStyle = `rgba(${COLOURS.showMeRGB}, 1)`;
+      ctx.beginPath(); ctx.arc(gxOff + dot.x, gyOff + dot.y, gL.brush * 0.55, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.restore();
+
+  // Ruled lines across the 5 copies
+  const cL = computeLayout(item.text, set.script, copySize);
+  const yOff = (h - copySize) / 2;
+  renderLines(ctx, {
+    left: guideW + 4,
+    right: w - 6,
+    top: yOff + cL.top,
+    mid: yOff + cL.mid,
+    base: yOff + cL.base,
+    bottom: yOff + cL.base + copySize * LAYOUT.descenderGap,
+    width: Math.max(1.2, copySize / 65),
+  });
+
+  // 5 copies: clearly visible fading dotted guides from STROKE_DATA (fallback to outline), 5th copy blank
+  const alphas = [0.9, 0.7, 0.5, 0.3, 0];
+  const sd = strokesFor(item.text);
+  for (let i = 0; i < 5; i++) {
+    const alpha = alphas[i];
+    if (alpha <= 0) continue;
+    const xOff = guideW + i * copyW + (copyW - copySize) / 2;
+    if (sd) {
+      ctx.save();
+      ctx.translate(xOff, yOff);
+      ctx.globalAlpha = alpha;
+      renderDottedGuide(ctx, sd, cL, 1, i === 0);
+      ctx.restore();
+    } else {
+      ctx.save();
+      ctx.font = cL.font;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = COLOURS.glyphOutline;
+      ctx.lineWidth = Math.max(1.8, cL.fontPx / 60);
+      ctx.setLineDash([Math.max(2, cL.fontPx / 35), Math.max(2, cL.fontPx / 35)]);
+      ctx.strokeText(item.text, xOff + cL.x, yOff + cL.y);
+      ctx.restore();
+    }
+  }
+  updateRowButtons();
+}
+
+/* =====================================================================
+ * 9. ACTIVITIES — Four-line writing mode
+ * ===================================================================== */
+
+const writeState = { set: null, index: 0, size: 0, stage: 1, strokes: [], activePointer: null, colourIndex: 0 };
+
+function refreshWriteBar() {
+  if (!writeState.set) return;
+  writeBar?.refreshBar({
+    hasInk: writeState.strokes.length > 0,
+    atStart: writeState.index === 0,
+    atEnd: writeState.index === writeState.set.items.length - 1,
+  });
+}
+
+function showWrite(set, index) {
+  Speech.stop();
+  writeState.set = set;
+  writeState.index = index;
+  writeState.strokes = [];
+  writeState.activePointer = null;
+  writeState.colourIndex = 0;
+  const item = set.items[index];
+  $("write-title").textContent = item.text;
+  $("write-pos").textContent = `${set.name} · ${index + 1} of ${set.items.length} · Stage ${writeState.stage} of 3`;
+  refreshWriteBar();
+  $("write-feedback").textContent = item.caption ? item.caption.join("") : "";
+  showScreen("write");
+  fitWriteBoard();
+  Speech.speak(item.speak);
+}
+
+function fitWriteBoard() {
+  if (screens.write.hidden || !writeState.set) return;
+  const stage = $("write-stage");
+  const size = Math.max(200, Math.floor(Math.min(stage.clientWidth, stage.clientHeight || 420)));
+  writeState.size = size;
+  const board = $("write-board");
+  board.style.width = `${size}px`;
+  board.style.height = `${size}px`;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  for (const id of ["write-bg", "write-ink"]) {
+    const c = $(id);
+    c.width = Math.round(size * dpr);
+    c.height = Math.round(size * dpr);
+    c.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  renderWrite();
+  renderWriteInk();
+}
+
+/** Draw dotted guide from STROKE_DATA polylines (no font glyph). */
+function renderDottedGuide(ctx, strokeData, layout, dotEvery = 1, showStartDot = true) {
+  if (!strokeData || !strokeData.strokes.length) return;
+  const mapped = mapStrokesToBoard(strokeData, layout);
+  const stepPx = Math.max(6, layout.brush * 0.7);
+  const r = Math.max(2, layout.brush * 0.16);
+
+  ctx.save();
+  ctx.fillStyle = COLOURS.glyphOutline;
+
+  mapped.strokes.forEach((pts, sIdx) => {
+    if (mapped.dots.includes(sIdx) || pts.length < 2) {
+      const p = pts[0];
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r * 1.4, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    let dotIndex = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      const steps = Math.max(1, Math.round(len / stepPx));
+      for (let s = 0; s <= steps; s++) {
+        if (i > 1 && s === 0) continue;
+        if (dotIndex % dotEvery === 0) {
+          const t = s / steps;
+          ctx.beginPath();
+          ctx.arc(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        dotIndex++;
+      }
+    }
+  });
+
+  // Green start dot at first waypoint
+  if (showStartDot) {
+    const startPt = mapped.strokes[0][0];
+    ctx.fillStyle = COLOURS.startDot;
+    ctx.strokeStyle = COLOURS.board;
+    ctx.lineWidth = Math.max(2, layout.brush * 0.14);
+    ctx.beginPath();
+    ctx.arc(startPt.x, startPt.y, layout.brush * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function updateWriteButtons() {
+  const empty = writeState.strokes.length === 0;
+  $("write-undo").disabled = empty;
+  $("write-clear").disabled = empty;
+}
+
+function renderWrite(highlight = null) {
+  const { set, index, size } = writeState;
+  if (!set || !size) return;
+  const item = set.items[index];
+  const ctx = $("write-bg").getContext("2d");
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = COLOURS.board;
+  ctx.fillRect(0, 0, size, size);
+
+  const L = computeLayout(item.text, set.script, size);
+  renderLines(ctx, {
+    left: size * 0.04,
+    right: size * 0.96,
+    top: L.top,
+    mid: L.mid,
+    base: L.base,
+    bottom: L.base + size * LAYOUT.descenderGap,
+    width: Math.max(1.5, size / 140),
+  });
+  if (writeState.stage === 1) renderDottedGuide(ctx, strokesFor(item.text), L, 1);
+  else if (writeState.stage === 2) renderDottedGuide(ctx, strokesFor(item.text), L, 2);
+
+  if (highlight && highlight.ordered) {
+    const { completedStrokes = [], activePts = null, dot = null } = highlight.ordered;
+    const drawPts = (pts, col, lw) => {
+      if (pts.length === 1) { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, lw / 2, 0, Math.PI * 2); ctx.fill(); return; }
+      ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke();
+    };
+    ctx.save();
+    for (const pts of completedStrokes) drawPts(pts, `rgba(${COLOURS.showMeRGB}, 0.28)`, L.brush * 0.55);
+    if (activePts && activePts.length) drawPts(activePts, `rgba(${COLOURS.showMeRGB}, 0.65)`, L.brush * 0.65);
+    if (dot) {
+      ctx.fillStyle = `rgba(${COLOURS.showMeRGB}, 1)`;
+      ctx.beginPath(); ctx.arc(dot.x, dot.y, L.brush * 0.55, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+  updateWriteButtons();
+}
+
+function renderWriteInk() {
+  const { set, index, size } = writeState;
+  const ctx = $("write-ink").getContext("2d");
+  ctx.clearRect(0, 0, size, size);
+  if (!set || !size) return;
+  const L = computeLayout(set.items[index].text, set.script, size);
+  const penW = Math.max(4, Math.min(10, (L.base - L.top) / 9));
+  for (const s of writeState.strokes) strokePath(ctx, s.points, size, penW, s.colour);
+}
+
+function onWritePointerDown(e) {
+  if (writeState.activePointer !== null || !writeState.set) return;
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  const canvas = $("write-ink");
+  const rect = canvas.getBoundingClientRect();
+  e.preventDefault();
+  canvas.setPointerCapture?.(e.pointerId);
+  writeState.activePointer = e.pointerId;
+  $("write-feedback").hidden = true;
+  const colour = COLOURS.strokes[writeState.colourIndex++ % COLOURS.strokes.length];
+  writeState.strokes.push({
+    colour,
+    points: [{ x: clamp((e.clientX - rect.left) / rect.width, 0, 1), y: clamp((e.clientY - rect.top) / rect.height, 0, 1) }],
+  });
+  renderWriteInk();
+}
+
+function onWritePointerMove(e) {
+  if (e.pointerId !== writeState.activePointer) return;
+  e.preventDefault();
+  const rect = $("write-ink").getBoundingClientRect();
+  const nx = clamp((e.clientX - rect.left) / rect.width, 0, 1);
+  const ny = clamp((e.clientY - rect.top) / rect.height, 0, 1);
+  const stroke = writeState.strokes[writeState.strokes.length - 1];
+  const last = stroke.points[stroke.points.length - 1];
+  if (Math.hypot((nx - last.x) * rect.width, (ny - last.y) * rect.height) < 1.5) return;
+  stroke.points.push({ x: nx, y: ny });
+  renderWriteInk();
+}
+
+function onWritePointerUp(e) {
+  if (e.pointerId !== writeState.activePointer) return;
+  writeState.activePointer = null;
+  renderWriteInk();
+  refreshWriteBar();
+}
+
+function checkWrite() {
+  try {
+    if (!writeState.set) return;
+    const boardEl = $("write-board");
+    if (writeState.strokes.length === 0) {
+      showBoardFeedback(boardEl, {
+        stars: 0,
+        message: "Trace the faint letter with your finger first!",
+        onRetry: () => hideBoardFeedback(boardEl),
+      });
+      return;
+    }
+    const item = writeState.set.items[writeState.index];
+    const S = SCORING.maskSize;
+    const layout = computeLayout(item.text, writeState.set.script, S);
+    const sd = strokesFor(item.text);
+    const tol = layout.brush * STROKE_TOLERANCE;
+
+    let res;
+    if (sd) {
+      const mapped = mapStrokesToBoard(sd, layout);
+      res = ScoringCore.pathScore(writeState.strokes, mapped.strokes, tol, S);
+      if (!res.empty && res.stars >= 1) {
+        const order = ScoringCore.orderScore(writeState.strokes, mapped.strokes, tol, S, mapped.dots);
+        const band = ScoringCore.bandScore(writeState.strokes, placementOf(item.text), layout);
+        if (order.ordered < 1 || order.directionsOk < 1) {
+          res.stars = 1;
+          res.hint = FEEDBACK.order;
+        } else if (!band.ok) {
+          res.stars = 1;
+          res.hint = FEEDBACK.band[band.hintKey];
+        }
+      }
+    } else {
+      const glyph = ScoringCore.maskGlyph(item.text, layout);
+      const allowed = ScoringCore.maskAllowed(item.text, layout);
+      const inkThin = ScoringCore.maskStrokes(writeState.strokes, S, layout.brush);
+      const inkWide = ScoringCore.maskStrokes(writeState.strokes, S, layout.brush * SCORING.coverageBrushScale);
+      res = ScoringCore.compare(inkThin, inkWide, glyph, allowed);
+      res.stars = res.empty ? 0 : ScoringCore.starsFor(res.coverage, res.overshoot);
+    }
+
+    const stars = res.stars || 0;
+    if (stars >= 1) {
+      saveStars(item.ownerSet || writeState.set, item, stars);
+      const hasMoreStages = !res.hint && writeState.stage < 3;
+      const msg = res.hint
+        ? formatCheckCaption(1, res.hint)
+        : hasMoreStages
+          ? `${formatCheckCaption(stars)} · Stage ${writeState.stage} done!`
+          : formatCheckCaption(stars);
+      showBoardFeedback(boardEl, {
+        stars,
+        message: msg,
+        nextLabel: hasMoreStages ? "Continue ➜" : "Next ➜",
+        onRetry: () => { writeState.strokes = []; writeState.colourIndex = 0; renderWriteInk(); refreshWriteBar(); },
+        onNext: () => {
+          if (hasMoreStages) {
+            writeState.stage++;
+            writeState.strokes = [];
+            writeState.colourIndex = 0;
+            $("write-pos").textContent = `${writeState.set.name} · ${writeState.index + 1} of ${writeState.set.items.length} · Stage ${writeState.stage} of 3`;
+            renderWrite();
+            renderWriteInk();
+            refreshWriteBar();
+          } else if (writeState.index < writeState.set.items.length - 1) {
+            navigate(`#/write/${writeState.set.id}/${writeState.index + 1}`, { replace: true });
+          }
+        },
+      });
+      Speech.speak([{ text: msg, lang: "english" }]);
+    } else {
+      const msg = formatCheckCaption(0);
+      showBoardFeedback(boardEl, {
+        stars: 0,
+        message: msg,
+        onRetry: () => { writeState.strokes = []; writeState.colourIndex = 0; renderWriteInk(); refreshWriteBar(); },
+      });
+      Speech.speak([{ text: msg, lang: "english" }]);
+    }
+    refreshWriteBar();
+  } catch (err) {
+    console.error("[checkWrite]", err);
+  }
+}
+
+/* =====================================================================
+ * 10. STARTUP
  * ===================================================================== */
 
 function undo() {
@@ -2120,13 +2948,14 @@ function wireEvents() {
     saveSettings();
   });
 
-  // Trace toolbar
-  $("btn-undo").addEventListener("click", undo);
-  $("btn-clear").addEventListener("click", startOver);
-  $("btn-check").addEventListener("click", onCheckClick);
-  $("btn-show").addEventListener("click", showMe);
-  $("btn-prev").addEventListener("click", goPrev);
-  $("btn-next").addEventListener("click", goNext);
+  renderActionBar($("trace-toolbar"), {
+    undo,
+    startOver,
+    showMe,
+    check: onCheckClick,
+    prev: goPrev,
+    next: goNext,
+  }, "btn");
   $("btn-speak").addEventListener("click", () => Speech.speak(currentItem().speak));
   $("fb-next").addEventListener("click", goNext);
   $("fb-retry").addEventListener("click", startOver);
@@ -2147,9 +2976,66 @@ function wireEvents() {
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); }
   });
 
+  rowBar = renderActionBar($("row-toolbar"), {
+    prev: () => { if (rowState.index > 0) navigate(`#/row/${rowState.set.id}/${rowState.index - 1}`, { replace: true }); },
+    undo: () => { stopShowMe(); rowState.strokes.pop(); $("row-feedback").textContent = ""; renderRowInk(); updateRowButtons(); },
+    startOver: () => { stopShowMe(); rowState.strokes = []; rowState.colourIndex = 0; $("row-feedback").textContent = ""; renderRowInk(); updateRowButtons(); },
+    showMe: () => {
+      if (!rowState.set) return;
+      const item = rowState.set.items[rowState.index];
+      const { guideW, h } = rowGeometry();
+      const gL = computeLayout(item.text, rowState.set.script, Math.min(guideW, h));
+      playShowMe(item, gL, (hl) => renderRow(hl), () => screens.row.hidden);
+    },
+    check: checkRow,
+    next: () => { if (rowState.index < rowState.set.items.length - 1) navigate(`#/row/${rowState.set.id}/${rowState.index + 1}`, { replace: true }); },
+  }, "row");
+  $("row-back")?.addEventListener("click", () => goTo(originPickerHash || `#/set/${rowState.set?.id || "upper"}`));
+  $("row-speak")?.addEventListener("click", () => {
+    if (rowState.set) Speech.speak(rowState.set.items[rowState.index].speak);
+  });
+  const rowInk = $("row-ink");
+  if (rowInk) {
+    rowInk.addEventListener("pointerdown", onRowPointerDown);
+    rowInk.addEventListener("pointermove", onRowPointerMove);
+    rowInk.addEventListener("pointerup", onRowPointerUp);
+    rowInk.addEventListener("pointercancel", onRowPointerUp);
+    rowInk.addEventListener("lostpointercapture", onRowPointerUp);
+  }
+
+  writeBar = renderActionBar($("write-toolbar"), {
+    prev: () => { if (writeState.index > 0) navigate(`#/write/${writeState.set.id}/${writeState.index - 1}`, { replace: true }); },
+    undo: () => { stopShowMe(); writeState.strokes.pop(); $("write-feedback").textContent = ""; renderWriteInk(); updateWriteButtons(); },
+    startOver: () => { stopShowMe(); writeState.strokes = []; writeState.colourIndex = 0; $("write-feedback").textContent = ""; renderWriteInk(); updateWriteButtons(); },
+    showMe: () => {
+      if (!writeState.set) return;
+      const item = writeState.set.items[writeState.index];
+      const L = computeLayout(item.text, writeState.set.script, writeState.size);
+      playShowMe(item, L, (hl) => renderWrite(hl), () => screens.write.hidden);
+    },
+    check: checkWrite,
+    next: () => { if (writeState.index < writeState.set.items.length - 1) navigate(`#/write/${writeState.set.id}/${writeState.index + 1}`, { replace: true }); },
+  }, "write");
+  $("write-back")?.addEventListener("click", () => goTo(originPickerHash || `#/set/${writeState.set?.id || "upper"}`));
+  $("write-speak")?.addEventListener("click", () => {
+    if (writeState.set) Speech.speak(writeState.set.items[writeState.index].speak);
+  });
+  const writeInk = $("write-ink");
+  if (writeInk) {
+    writeInk.addEventListener("pointerdown", onWritePointerDown);
+    writeInk.addEventListener("pointermove", onWritePointerMove);
+    writeInk.addEventListener("pointerup", onWritePointerUp);
+    writeInk.addEventListener("pointercancel", onWritePointerUp);
+    writeInk.addEventListener("lostpointercapture", onWritePointerUp);
+  }
+
   // Resizing: stage size changes, rotation, zoom / devicePixelRatio changes
-  if ("ResizeObserver" in window) new ResizeObserver(() => fitBoard()).observe($("stage"));
-  window.addEventListener("resize", fitBoard);
+  if ("ResizeObserver" in window) {
+    new ResizeObserver(() => fitBoard()).observe($("stage"));
+    new ResizeObserver(() => fitRowBoard()).observe($("row-stage"));
+    new ResizeObserver(() => fitWriteBoard()).observe($("write-stage"));
+  }
+  window.addEventListener("resize", () => { fitBoard(); fitRowBoard(); fitWriteBoard(); });
   window.addEventListener("orientationchange", () => setTimeout(fitBoard, 250));
 
   // Redraw once web fonts arrive (canvas text uses whatever font is ready at draw time)

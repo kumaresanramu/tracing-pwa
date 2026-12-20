@@ -143,7 +143,67 @@
       <div id="page-tabs" class="page-tabs" role="tablist" aria-label="Number pages"></div>
     </div>
 
+    <div id="picker-actions" class="picker-actions" hidden>
+      <div class="picker-modes">
+        <button id="btn-row-mode" class="chip" type="button">Trace a row ✏️</button>
+        <button id="btn-write-mode" class="chip" type="button" hidden>Write on lines ✏️</button>
+      </div>
+      <div id="picker-families" class="home-chips" hidden></div>
+    </div>
+
     <div id="tile-grid" class="tile-grid"></div>
+  </section>
+
+  <!-- ============================== ROW MODE ============================== -->
+  <section id="screen-row" class="screen" hidden aria-labelledby="row-title">
+    <header class="bar">
+      <button id="row-back" class="chip" type="button" aria-label="Back to picker">← Back</button>
+      <button class="icon-btn" type="button" data-action="home" aria-label="Back to home">🏠</button>
+      <div class="bar-title">
+        <h2 id="row-title">Trace a row</h2>
+        <p id="row-pos" class="bar-sub"></p>
+      </div>
+      <button id="row-speak" class="icon-btn" type="button" aria-label="Say it again">🔊</button>
+    </header>
+
+    <main class="trace-main">
+      <div id="row-stage" class="row-stage">
+        <div id="row-board" class="row-board">
+          <canvas id="row-bg" class="layer" aria-hidden="true"></canvas>
+          <canvas id="row-ink" class="layer ink" role="img" aria-label="Row tracing area"></canvas>
+        </div>
+      </div>
+
+      <p id="row-feedback" class="caption" aria-live="polite"></p>
+
+      <nav id="row-toolbar" class="toolbar" aria-label="Row tracing controls"></nav>
+    </main>
+  </section>
+
+  <!-- ============================== WRITE MODE ============================== -->
+  <section id="screen-write" class="screen" hidden aria-labelledby="write-title">
+    <header class="bar">
+      <button id="write-back" class="chip" type="button" aria-label="Back to picker">← Back</button>
+      <button class="icon-btn" type="button" data-action="home" aria-label="Back to home">🏠</button>
+      <div class="bar-title">
+        <h2 id="write-title">Write on lines</h2>
+        <p id="write-pos" class="bar-sub"></p>
+      </div>
+      <button id="write-speak" class="icon-btn" type="button" aria-label="Say it again">🔊</button>
+    </header>
+
+    <main class="trace-main">
+      <div id="write-stage" class="stage">
+        <div id="write-board" class="board">
+          <canvas id="write-bg" class="layer" aria-hidden="true"></canvas>
+          <canvas id="write-ink" class="layer ink" role="img" aria-label="Four-line writing area"></canvas>
+        </div>
+      </div>
+
+      <p id="write-feedback" class="caption" aria-live="polite"></p>
+
+      <nav id="write-toolbar" class="toolbar" aria-label="Writing controls"></nav>
+    </main>
   </section>
 
   <!-- ============================== TRACE ============================== -->
@@ -179,14 +239,7 @@
 
       <p id="caption" class="caption" aria-live="polite"></p>
 
-      <nav class="toolbar" aria-label="Tracing controls">
-        <button id="btn-prev"  class="tool" type="button"><span aria-hidden="true">◀</span><b>Previous</b></button>
-        <button id="btn-undo"  class="tool" type="button"><span aria-hidden="true">↶</span><b>Undo</b></button>
-        <button id="btn-clear" class="tool" type="button"><span aria-hidden="true">🧽</span><b>Start over</b></button>
-        <button id="btn-show"  class="tool" type="button"><span aria-hidden="true">👀</span><b>Show me</b></button>
-        <button id="btn-check" class="tool tool-check" type="button"><span aria-hidden="true">✔</span><b>Check</b></button>
-        <button id="btn-next"  class="tool tool-next" type="button"><span aria-hidden="true">▶</span><b>Next</b></button>
-      </nav>
+      <nav id="trace-toolbar" class="toolbar" aria-label="Tracing controls"></nav>
     </main>
   </section>
 

@@ -70,13 +70,13 @@
 
 ## Phase 3: R2 trace row mode
 
-- [ ] 10. Row screen + rendering
+- [x] 10. Row screen + rendering
   - Files: `index.html` (`#screen-row`), `style.css`, `app.js` (section 9 ACTIVITIES; route `#/row/<setId>/<index>`; `renderRow()` with large guide + 5 copies, fading dotted guides, red/blue/blue/red ruled lines extracted as reusable `renderLines()`), `sw.js`.
   - What to do: Entry button on each letter set's picker ("Trace a row ✏️"). Large guide + 5 smaller copies, fading to freehand on the 5th.
   - Verify on a 360px-wide phone: 5 copies plus the guide fit without horizontal scroll; lines match workbook order (top red, mid blue, baseline blue, bottom red); the 5th copy has no visible glyph.
   - _Requirements: R2.1, R2.2, R2.3_
 
-- [ ] 11. Row ink + per-copy scoring
+- [x] 11. Row ink + per-copy scoring
   - Files: `app.js` (pointer events bound per copy x-range, strokes tagged `copyIndex` and normalised to row canvas, per-copy `computeLayout`, `ScoringCore` per copy, row star total), `sw.js`.
   - What to do: Each copy scores independently at its own scale; row total shows; completing the row marks the character done in the picker. Row total saved as the best single copy (max 3), merged with max() across trace, row, write modes.
   - Verify: trace each copy and Check; each copy scores independently at its own scale; row total shows; completing the row marks the character done in the picker; resize/rotate mid-row loses no ink.
@@ -86,31 +86,31 @@
 
 ## Phase 4: R7 four-line writing mode
 
-- [ ] 12. Four-line renderer + placementOf
+- [x] 12. Four-line renderer + placementOf
   - Files: `index.html` (`#screen-write`), `style.css`, `app.js` (section 9 ACTIVITIES; route `#/write/<setId>/<index>`; `renderLines()` shared with R2: top red, mid blue, baseline blue, bottom red evenly spaced, bottom red at `base + LAYOUT.descenderGap`; `placementOf(char)` with the cap/ascender/xheight/descender class table), `sw.js`. Register in ACTIVITIES.
   - What to do: Entry button on letter pickers ("Write on lines ✏️"). Four lines evenly spaced in workbook colours.
   - Verify on a 360px-wide phone: the four lines are evenly spaced in the workbook colours; `#/write/lower/24` (y) reserves band space below the baseline; `#/write/lower/1` (b) rises to the top line.
   - _Requirements: R7.1, R7.2, R7.7_
 
-- [ ] 13. Dotted guide drawn from STROKE_DATA
+- [x] 13. Dotted guide drawn from STROKE_DATA
   - Files: `app.js` (`renderDottedGuide(strokeData, layout, dotEvery)`; faint glyph comes from polylines, not the font), `sw.js`.
   - What to do: Single source of truth: start dot, ordered Show-me and the dotted guide all read the same polylines.
   - Verify: the dotted "y" shows a body between mid and base and a tail to the bottom red line; the "i" dot appears as a dot stroke; increasing `dotEvery` thins the dots.
   - _Requirements: R7.2_
 
-- [ ] 14. Three-stage flow
+- [x] 14. Three-stage flow
   - Files: `app.js` (stage state `{ stage }` per letter: stage 1 fully dotted, stage 2 every other dot, stage 3 freehand; pass at ≥1 star advances; progress saved under existing item key once any stage passes), `sw.js`.
   - What to do: Stage 1 fully dotted → Stage 2 sparser dots → Stage 3 freehand. Failing a stage keeps the child on it with a gentle retry. Prev/Next move between letters at the same stage.
   - Verify: passing stage 1 reveals stage 2 with sparser dots; stage 3 has no guide; failing a stage keeps the child on it with a gentle retry; Prev/Next move between letters at the same stage.
   - _Requirements: R7.3_
 
-- [ ] 15. Path scoring + band hint
+- [x] 15. Path scoring + band hint
   - Files: `app.js` (`ScoringCore.pathScore`: distance of child ink to reference polyline within tolerance, plus `orderScore`; `ScoringCore.bandScore` checks ink extent against `placementOf`; `FEEDBACK` gains band strings), `sw.js`.
   - What to do: Star rule: wrong order/direction caps at 1 star; wrong band caps at 1 star with the band hint. Hint priority: order/direction → band → coverage.
   - Verify: a "y" traced correctly except the tail stops at the baseline → 1 star + "Let the tail hang below the line!"; a correct "y" → 3 stars; a "b" that only reaches the mid line is capped with the rising hint.
   - _Requirements: R7.4, R7.5, R1.6_
 
-- [ ] 16. Letter families
+- [x] 16. Letter families
   - Files: `app.js` (LETTER_FAMILIES constant, family sets on Latin picker, route `#/write/<familyId>/<index>`), `sw.js`. Register in ACTIVITIES.
   - What to do: LETTER_FAMILIES constant (descenders g j p q y; ascenders b d f h k l t; x-height a c e m n o r s u v w x z; caps and digits). Family sets appear on the write picker. Progress saved under the underlying key (e.g. lower:y). Tamil sets show no write button.
   - Verify: the descender family shows g j p q y in order and saves stars under lower:g etc.

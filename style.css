@@ -609,3 +609,39 @@ button:focus-visible, input:focus-visible + .switch-track {
   font-size: 1rem;
 }
 .activity-btn .a-emoji { font-size: 1.6rem; line-height: 1; }
+
+
+/* ------------------------------ ROW MODE ------------------------------ */
+.row-stage {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 160px;
+  padding: 8px 0;
+}
+.row-board {
+  position: relative;
+  width: 100%;
+  background: var(--paper);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.row-board canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+#row-ink { touch-action: none; }
+
+#write-ink { touch-action: none; }
+
+.picker-actions { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 4px; width: 100%; }
+.picker-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+#picker-families { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+
+.tool:disabled { opacity: 0.38; pointer-events: none; }
