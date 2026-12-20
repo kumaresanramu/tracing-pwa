@@ -465,7 +465,12 @@ const ACTIVITIES = [
   { id: "patterns", route: "#/patterns", label: "Patterns & shapes", emoji: "🧩", defaultEnabled: true },
 ];
 
-/** Letter families for four-line writing practice (R7.6). */
+/** Missing-numbers difficulty levels (R3.4). */
+const MISSING_LEVELS = [
+  { id: "ten", label: "0–10", min: 0, max: 10, step: 1, blanks: 2 },
+  { id: "twenty", label: "0–20", min: 0, max: 20, step: 1, blanks: 2 },
+  { id: "hundred", label: "0–100", min: 0, max: 100, step: 1, blanks: 3 },
+];
 const LETTER_FAMILIES = [
   { id: "descenders", setId: "lower", label: "Tail letters g j p q y", emoji: "🐯", chars: ["g", "j", "p", "q", "y"] },
   { id: "ascenders", setId: "lower", label: "Tall letters b d f h k l t", emoji: "🏰", chars: ["b", "d", "f", "h", "k", "l", "t"] },
@@ -614,6 +619,7 @@ const screens = {
   picker: $("screen-picker"),
   row: $("screen-row"),
   write: $("screen-write"),
+  missing: $("screen-missing"),
   trace: $("screen-trace"),
 };
 let profilePickedThisLaunch = false;
@@ -663,6 +669,7 @@ function route() {
     return showHome();
   }
 
+  if (parts[0] === "missing") return showMissing();
   if (parts[0] === "write") {
     if (!isActivityEnabled("write")) return showHome();
     const set = CONTENT_SETS.find((s) => s.id === parts[1]) || familySetFor(parts[1]);
@@ -2271,15 +2278,25 @@ function renderLines(ctx, { left, right, top, mid, base, bottom, width = 1.5 }) 
   ctx.restore();
 }
 
-/** Shared labelled action bar for trace, row, and write screens (UI RULE: ACTION BAR). */
-function renderActionBar(container, { undo, startOver, showMe, check, prev, next }, prefix) {
+/** Shared labelled action bar for trace, row, write, and activity screens (UI RULE: ACTION BAR). */
+function renderActionBar(container, handlers, prefix) {
+  const specs = [
+    ["undo", "clear-undo", "tool", "↶", "Undo", handlers.undo],
+    ["clear", "clear", "tool", "🧽", "Start over", handlers.startOver],
+    ["show", "show", "tool", "👀", "Show me", handlers.showMe],
+    ["check", "check", "tool tool-check", "✔", "Check", handlers.check],
+    ["prev", "prev", "tool", "◀", "Previous", handlers.prev],
+    ["next", "next", "tool tool-next", "▶", "Next", handlers.next],
+  ];
   container.replaceChildren(
-    el("button", { id: `${prefix}-undo`, className: "tool", type: "button", onclick: undo }, [el("span", { "aria-hidden": "true" }, "↶"), el("b", {}, "Undo")]),
-    el("button", { id: `${prefix}-clear`, className: "tool", type: "button", onclick: startOver }, [el("span", { "aria-hidden": "true" }, "🧽"), el("b", {}, "Start over")]),
-    el("button", { id: `${prefix}-show`, className: "tool", type: "button", onclick: showMe }, [el("span", { "aria-hidden": "true" }, "👀"), el("b", {}, "Show me")]),
-    el("button", { id: `${prefix}-check`, className: "tool tool-check", type: "button", onclick: check }, [el("span", { "aria-hidden": "true" }, "✔"), el("b", {}, "Check")]),
-    el("button", { id: `${prefix}-prev`, className: "tool", type: "button", onclick: prev }, [el("span", { "aria-hidden": "true" }, "◀"), el("b", {}, "Previous")]),
-    el("button", { id: `${prefix}-next`, className: "tool tool-next", type: "button", onclick: next }, [el("span", { "aria-hidden": "true" }, "▶"), el("b", {}, "Next")])
+    ...specs
+      .filter(([, , , , , fn]) => typeof fn === "function")
+      .map(([name, , cls, icon, label, fn]) =>
+        el("button", { id: `${prefix}-${name}`, className: cls, type: "button", onclick: fn }, [
+          el("span", { "aria-hidden": "true" }, icon),
+          el("b", {}, label),
+        ])
+      )
   );
   return {
     setDisabled(name, disabled) {
@@ -2297,11 +2314,181 @@ function renderActionBar(container, { undo, startOver, showMe, check, prev, next
 
 let rowBar = null;
 let writeBar = null;
+let missingBar = null;
+let miniBar = null;
 let originPickerHash = "#/";
 
 /* =====================================================================
- * 9. ACTIVITIES — Row mode & Four-line writing mode
+ * 9. ACTIVITIES — Missing numbers (caterpillar)
  * ===================================================================== */
+
+let missingPuzzle = null;
+let missingHistory = [];
+let missingHistIdx = -1;
+
+function generateMissingPuzzle(levelId) {
+  const lvl = MISSING_LEVELS.find((l) => l.id === levelId) || MISSING_LEVELS[0];
+  const all = [];
+  for (let v = lvl.min; v <= lvl.max; v += lvl.step) all.push(v);
+  const winLen = Math.min(7, all.length);
+  const maxStart = Math.max(0, all.length - winLen);
+  const startIdx = Math.floor(Math.random() * (maxStart + 1));
+  const values = all.slice(startIdx, startIdx + winLen);
+
+  // Choose 2–3 blanks, never the first position (index 0)
+  const candidates = [];
+  for (let i = 1; i < values.length; i++) candidates.push(i);
+  for (let i = candidates.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+  }
+  const blankAt = candidates.slice(0, Math.min(lvl.blanks, candidates.length)).sort((a, b) => a - b);
+  return { levelId: lvl.id, values, blankAt, filledIn: {}, solved: false };
+}
+
+function showMissing() {
+  Speech.stop();
+  const act = activeProfileData().activities;
+  const levelId = act.missingLevel || "ten";
+  missingPuzzle = generateMissingPuzzle(levelId);
+  missingHistory = [missingPuzzle];
+  missingHistIdx = 0;
+  showScreen("missing");
+  renderMissing();
+}
+
+function renderMissing() {
+  if (!missingPuzzle) return;
+  const act = activeProfileData().activities;
+  missingBar?.setDisabled("prev", missingHistIdx <= 0);
+  missingBar?.setDisabled("next", false);
+  missingBar?.setDisabled("clear", false);
+  $("missing-levels").replaceChildren(
+    ...MISSING_LEVELS.map((lvl) =>
+      el("button", {
+        className: "chip",
+        type: "button",
+        "aria-pressed": String(lvl.id === missingPuzzle.levelId),
+        style: lvl.id === missingPuzzle.levelId ? "outline: 3px solid var(--sky);" : "",
+        onclick: () => {
+          act.missingLevel = lvl.id;
+          saveProfiles();
+          missingPuzzle = generateMissingPuzzle(lvl.id);
+          renderMissing();
+        },
+      }, lvl.label)
+    )
+  );
+
+  $("caterpillar-strip").replaceChildren(
+    el("span", { className: "cat-head", "aria-hidden": "true" }, "🐛"),
+    ...missingPuzzle.values.map((val, idx) => {
+      const isBlank = missingPuzzle.blankAt.includes(idx);
+      const filled = missingPuzzle.filledIn[idx];
+      if (!isBlank || filled !== undefined) {
+        return el("span", { className: "cat-circle", role: "listitem" }, String(filled !== undefined ? filled : val));
+      }
+      return el("button", {
+        className: "cat-circle cat-blank",
+        type: "button",
+        role: "listitem",
+        "aria-label": "Missing number",
+        onclick: () => openMiniBoard(idx),
+      }, "?");
+    })
+  );
+}
+
+const miniState = { blankIdx: -1, expected: "", size: 280, strokes: [], activePointer: null, colourIndex: 0 };
+
+function openMiniBoard(blankIdx) {
+  const prev = missingPuzzle.values[blankIdx - 1];
+  miniState.blankIdx = blankIdx;
+  miniState.expected = String(missingPuzzle.values[blankIdx]);
+  miniState.strokes = [];
+  miniState.activePointer = null;
+  miniState.colourIndex = 0;
+  $("mini-prompt").textContent = `After ${prev}, what comes next?`;
+  hideBoardFeedback($("mini-board"));
+  $("mini-overlay").hidden = false;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  for (const id of ["mini-bg", "mini-ink"]) {
+    const c = $(id);
+    c.width = Math.round(miniState.size * dpr);
+    c.height = Math.round(miniState.size * dpr);
+    c.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  renderMiniBg();
+  renderMiniInk();
+  miniBar?.refreshBar({ hasInk: false, atStart: true, atEnd: true });
+  Speech.speak([{ text: `What comes after ${prev}?`, lang: "english" }]);
+}
+
+function renderMiniBg(highlight = null) {
+  const size = miniState.size;
+  const ctx = $("mini-bg").getContext("2d");
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = COLOURS.board;
+  ctx.fillRect(0, 0, size, size);
+  if (highlight && highlight.ordered) {
+    const L = computeLayout(miniState.expected, "latin", size);
+    const { completedStrokes = [], activePts = null, dot = null } = highlight.ordered;
+    const drawPts = (pts, col, lw) => {
+      if (pts.length === 1) { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, lw / 2, 0, Math.PI * 2); ctx.fill(); return; }
+      ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.stroke();
+    };
+    ctx.save();
+    for (const pts of completedStrokes) drawPts(pts, `rgba(${COLOURS.showMeRGB}, 0.28)`, L.brush * 0.55);
+    if (activePts && activePts.length) drawPts(activePts, `rgba(${COLOURS.showMeRGB}, 0.65)`, L.brush * 0.65);
+    if (dot) { ctx.fillStyle = `rgba(${COLOURS.showMeRGB}, 1)`; ctx.beginPath(); ctx.arc(dot.x, dot.y, L.brush * 0.55, 0, Math.PI * 2); ctx.fill(); }
+    ctx.restore();
+  }
+}
+
+function renderMiniInk() {
+  const size = miniState.size;
+  const ctx = $("mini-ink").getContext("2d");
+  ctx.clearRect(0, 0, size, size);
+  const L = computeLayout(miniState.expected || "0", "latin", size);
+  for (const s of miniState.strokes) strokePath(ctx, s.points, size, L.brush, s.colour);
+}
+
+function checkMini() {
+  const boardEl = $("mini-board");
+  if (miniState.strokes.length === 0) {
+    showBoardFeedback(boardEl, { stars: 0, message: "Trace the number first!", onRetry: () => hideBoardFeedback(boardEl) });
+    return;
+  }
+  const S = SCORING.maskSize;
+  const layout = computeLayout(miniState.expected, "latin", S);
+  const glyph = ScoringCore.maskGlyph(miniState.expected, layout);
+  const allowed = ScoringCore.maskAllowed(miniState.expected, layout);
+  const inkThin = ScoringCore.maskStrokes(miniState.strokes, S, layout.brush);
+  const inkWide = ScoringCore.maskStrokes(miniState.strokes, S, layout.brush * SCORING.coverageBrushScale);
+  const res = ScoringCore.compare(inkThin, inkWide, glyph, allowed);
+  const stars = res.empty ? 0 : ScoringCore.starsFor(res.coverage, res.overshoot);
+
+  if (stars >= 1) {
+    missingPuzzle.filledIn[miniState.blankIdx] = miniState.expected;
+    showBoardFeedback(boardEl, {
+      stars,
+      message: formatCheckCaption(stars),
+      nextLabel: "Continue ➜",
+      onRetry: () => { miniState.strokes = []; renderMiniInk(); miniBar?.refreshBar({ hasInk: false, atStart: true, atEnd: true }); },
+      onNext: () => { $("mini-overlay").hidden = true; renderMissing(); },
+    });
+  } else {
+    showBoardFeedback(boardEl, {
+      stars: 0,
+      message: "Try writing the number that comes next!",
+      onRetry: () => { miniState.strokes = []; renderMiniInk(); miniBar?.refreshBar({ hasInk: false, atStart: true, atEnd: true }); },
+    });
+  }
+}
 
 const rowState = { set: null, index: 0, width: 0, height: 0, strokes: [], activePointer: null, colourIndex: 0 };
 
@@ -3027,6 +3214,83 @@ function wireEvents() {
     writeInk.addEventListener("pointerup", onWritePointerUp);
     writeInk.addEventListener("pointercancel", onWritePointerUp);
     writeInk.addEventListener("lostpointercapture", onWritePointerUp);
+  }
+
+  missingBar = renderActionBar($("missing-toolbar"), {
+    startOver: () => {
+      const levelId = activeProfileData().activities.missingLevel || "ten";
+      missingPuzzle = generateMissingPuzzle(levelId);
+      missingHistory[missingHistIdx] = missingPuzzle;
+      renderMissing();
+    },
+    prev: () => {
+      if (missingHistIdx > 0) {
+        missingHistIdx--;
+        missingPuzzle = missingHistory[missingHistIdx];
+        renderMissing();
+      }
+    },
+    next: () => {
+      if (missingHistIdx < missingHistory.length - 1) {
+        missingHistIdx++;
+        missingPuzzle = missingHistory[missingHistIdx];
+      } else {
+        const levelId = activeProfileData().activities.missingLevel || "ten";
+        missingPuzzle = generateMissingPuzzle(levelId);
+        missingHistory.push(missingPuzzle);
+        missingHistIdx = missingHistory.length - 1;
+      }
+      renderMissing();
+    },
+  }, "missing");
+  $("missing-back")?.addEventListener("click", () => goTo("#/"));
+  $("missing-speak")?.addEventListener("click", () => {
+    Speech.speak([{ text: "Tap the question mark to fill the missing number!", lang: "english" }]);
+  });
+  $("mini-close")?.addEventListener("click", () => { stopShowMe(); $("mini-overlay").hidden = true; });
+  miniBar = renderActionBar($("mini-toolbar"), {
+    undo: () => { stopShowMe(); miniState.strokes.pop(); renderMiniInk(); miniBar?.refreshBar({ hasInk: miniState.strokes.length > 0, atStart: true, atEnd: true }); },
+    startOver: () => { stopShowMe(); miniState.strokes = []; renderMiniInk(); miniBar?.refreshBar({ hasInk: false, atStart: true, atEnd: true }); },
+    showMe: () => {
+      const L = computeLayout(miniState.expected, "latin", miniState.size);
+      playShowMe({ text: miniState.expected, speak: [{ text: miniState.expected, lang: "english" }] }, L, (hl) => renderMiniBg(hl), () => $("mini-overlay").hidden);
+    },
+    check: checkMini,
+  }, "mini");
+  const miniInk = $("mini-ink");
+  if (miniInk) {
+    miniInk.addEventListener("pointerdown", (e) => {
+      if (miniState.activePointer !== null || (e.pointerType === "mouse" && e.button !== 0)) return;
+      const rect = miniInk.getBoundingClientRect();
+      e.preventDefault();
+      miniInk.setPointerCapture?.(e.pointerId);
+      miniState.activePointer = e.pointerId;
+      hideBoardFeedback($("mini-board"));
+      const colour = COLOURS.strokes[miniState.colourIndex++ % COLOURS.strokes.length];
+      miniState.strokes.push({ colour, points: [{ x: clamp((e.clientX - rect.left) / rect.width, 0, 1), y: clamp((e.clientY - rect.top) / rect.height, 0, 1) }] });
+      renderMiniInk();
+    });
+    miniInk.addEventListener("pointermove", (e) => {
+      if (e.pointerId !== miniState.activePointer) return;
+      e.preventDefault();
+      const rect = miniInk.getBoundingClientRect();
+      const nx = clamp((e.clientX - rect.left) / rect.width, 0, 1);
+      const ny = clamp((e.clientY - rect.top) / rect.height, 0, 1);
+      const s = miniState.strokes[miniState.strokes.length - 1];
+      const last = s.points[s.points.length - 1];
+      if (Math.hypot((nx - last.x) * rect.width, (ny - last.y) * rect.height) < 1.5) return;
+      s.points.push({ x: nx, y: ny });
+      renderMiniInk();
+    });
+    const endMini = (e) => {
+      if (e.pointerId !== miniState.activePointer) return;
+      miniState.activePointer = null;
+      renderMiniInk();
+      miniBar?.refreshBar({ hasInk: miniState.strokes.length > 0, atStart: true, atEnd: true });
+    };
+    miniInk.addEventListener("pointerup", endMini);
+    miniInk.addEventListener("pointercancel", endMini);
+    miniInk.addEventListener("lostpointercapture", endMini);
   }
 
   // Resizing: stage size changes, rotation, zoom / devicePixelRatio changes

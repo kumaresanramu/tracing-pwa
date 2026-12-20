@@ -120,13 +120,13 @@
 
 ## Phase 5: R3 missing numbers
 
-- [ ] 17. Caterpillar screen + levels
+- [x] 17. Caterpillar screen + levels
   - Files: `index.html` (`#screen-missing`), `style.css` (circles ≥48px, horizontal scroll strip), `app.js` (section 9 ACTIVITIES; route `#/missing`; `MISSING_LEVELS`; puzzle generation with 2–3 blanks, never first; level picker remembered per profile), `sw.js`. Register in ACTIVITIES.
   - What to do: Sequences 0–10, 0–20, 0–100 by ones, with blanks 2–3 and never first.
   - Verify: sequences 0–10, 0–20, 0–100 by ones are correct with no repeated or missing numbers; blanks are 2–3 and never first; strip scrolls on a phone.
   - _Requirements: R3.1, R3.2, R3.4, R3.5, R5.7_
 
-- [ ] 18. Digit mini-board + acceptance
+- [x] 18. Digit mini-board + acceptance
   - Files: `app.js` (blank-tap opens digit board overlay reusing two-canvas board; mask scoring against expected digit; 1 star accepts; gentle shake + retry on reject; speech hint of last visible number), `sw.js`.
   - What to do: Writing the right digit fills it with a happy pop; wrong-but-well-formed traces rejected gently; sloppy-but-right traces accept at 1 star.
   - Verify: writing the right digit in a blank fills it with a happy pop; writing a wrong-but-well-formed digit (e.g. 6 when 7 expected) is rejected gently; sloppy-but-right traces still accept at 1 star.

@@ -206,6 +206,43 @@
     </main>
   </section>
 
+  <!-- ============================== MISSING NUMBERS ============================== -->
+  <section id="screen-missing" class="screen" hidden aria-labelledby="missing-title">
+    <header class="bar">
+      <button id="missing-back" class="chip" type="button" aria-label="Back to home">← Back</button>
+      <button class="icon-btn" type="button" data-action="home" aria-label="Back to home">🏠</button>
+      <div class="bar-title">
+        <h2 id="missing-title">Missing numbers</h2>
+        <p id="missing-sub" class="bar-sub">Tap ? to fill the caterpillar</p>
+      </div>
+      <button id="missing-speak" class="icon-btn" type="button" aria-label="Say it again">🔊</button>
+    </header>
+
+    <main class="trace-main">
+      <div id="missing-levels" class="home-chips"></div>
+      <div id="caterpillar-strip" class="caterpillar-strip" role="list"></div>
+      <nav id="missing-toolbar" class="toolbar" aria-label="Missing numbers controls"></nav>
+    </main>
+
+    <!-- Digit mini-board overlay -->
+    <div id="mini-overlay" class="mini-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="mini-prompt">
+      <div class="mini-dialog">
+        <header class="bar">
+          <button id="mini-close" class="chip" type="button" aria-label="Close">✕ Close</button>
+          <div class="bar-title">
+            <h3 id="mini-prompt">Write the missing number</h3>
+          </div>
+          <span class="bar-spacer" aria-hidden="true"></span>
+        </header>
+        <div id="mini-board" class="board" style="width:280px;height:280px;margin:10px auto;">
+          <canvas id="mini-bg" class="layer" aria-hidden="true"></canvas>
+          <canvas id="mini-ink" class="layer ink" role="img" aria-label="Digit writing area"></canvas>
+        </div>
+        <nav id="mini-toolbar" class="toolbar" aria-label="Digit board controls"></nav>
+      </div>
+    </div>
+  </section>
+
   <!-- ============================== TRACE ============================== -->
   <section id="screen-trace" class="screen" hidden aria-labelledby="trace-title">
     <header class="bar">
