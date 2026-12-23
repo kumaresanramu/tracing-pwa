@@ -106,6 +106,14 @@
         <h3>Reset Progress</h3>
         <div id="parent-reset-list" class="parent-list"></div>
       </div>
+
+      <div class="parent-card">
+        <h3>Tools</h3>
+        <div class="parent-row-actions">
+          <button id="parent-open-review" class="chip" type="button">🔍 Stroke review</button>
+          <button id="parent-open-author" class="chip" type="button">✍️ Author Tamil strokes</button>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -151,6 +159,11 @@
       <div id="picker-families" class="home-chips" hidden></div>
     </div>
 
+    <button id="picker-reveal" class="picker-reveal" type="button" hidden aria-label="Open stickers">
+      <svg id="picker-reveal-svg" class="picker-reveal-svg" viewBox="0 0 100 100" aria-hidden="true"></svg>
+      <span id="picker-reveal-text" class="picker-reveal-text"></span>
+    </button>
+
     <div id="tile-grid" class="tile-grid"></div>
   </section>
 
@@ -166,7 +179,7 @@
       <button id="row-speak" class="icon-btn" type="button" aria-label="Say it again">🔊</button>
     </header>
 
-    <main class="trace-main">
+    <main class="row-main">
       <div id="row-stage" class="row-stage">
         <div id="row-board" class="row-board">
           <canvas id="row-bg" class="layer" aria-hidden="true"></canvas>
@@ -176,7 +189,7 @@
 
       <p id="row-feedback" class="caption" aria-live="polite"></p>
 
-      <nav id="row-toolbar" class="toolbar" aria-label="Row tracing controls"></nav>
+      <nav id="row-toolbar" class="toolbar row-toolbar" aria-label="Row tracing controls"></nav>
     </main>
   </section>
 
@@ -206,6 +219,142 @@
     </main>
   </section>
 
+  <!-- ============================== PATTERNS & SHAPES ============================== -->
+  <section id="screen-patterns" class="screen" hidden aria-labelledby="patterns-title">
+    <header class="bar">
+      <button id="patterns-back" class="chip" type="button" aria-label="Back">← Back</button>
+      <button class="icon-btn" type="button" data-action="home" aria-label="Back to home">🏠</button>
+      <div class="bar-title">
+        <h2 id="patterns-title">Patterns &amp; shapes</h2>
+        <p id="patterns-sub" class="bar-sub">Complete the pattern or trace shapes</p>
+      </div>
+      <button id="patterns-speak" class="icon-btn" type="button" aria-label="Say it again">🔊</button>
+    </header>
+
+    <main class="patterns-main">
+      <div class="match-modes" role="tablist" aria-label="Activity mode">
+        <button id="patterns-tab-pat" class="chip" type="button" role="tab" aria-selected="true" aria-pressed="true">🧩 Patterns</button>
+        <button id="patterns-tab-shp" class="chip" type="button" role="tab" aria-selected="false" aria-pressed="false">✏️ Shapes</button>
+      </div>
+
+      <div id="patterns-panel" class="patterns-panel">
+        <div id="pattern-seq" class="pattern-seq" aria-live="polite"></div>
+        <div id="pattern-choices" class="pattern-choices"></div>
+        <p id="pattern-msg" class="caption" aria-live="polite"></p>
+      </div>
+
+      <div id="shapes-panel" class="set-grid colour-group-grid" hidden></div>
+    </main>
+  </section>
+
+  <!-- ============================== COUNT & WRITE ============================== -->
+  <section id="screen-count" class="screen" hidden aria-labelledby="count-title">
+    <header class="bar">
+      <button id="count-back" class="chip" type="button" aria-label="Back">← Back</button>
+      <button class="icon-btn" type="button" data-action="home" aria-label="Back to home">🏠</button>
+      <div class="bar-title">
+        <h2 id="count-title">Count &amp; write</h2>
+        <p id="count-sub" class="bar-sub">Count the pictures and write the number</p>
+      </div>
+      <button id="count-speak" class="icon-btn" type="button" aria-label="Count aloud">🔊</button>
+    </header>
+
+    <main class="count-main">
+      <div id="count-grid" class="count-grid" role="list" aria-label="Items to count"></div>
+      <div class="count-actions">
+        <button id="count-aloud" class="chip" type="button">Count with me 🔢</button>
+        <button id="count-write" class="btn btn-go" type="button">Write the number ✏️</button>
+      </div>
+      <p id="count-msg" class="caption" aria-live="polite"></p>
+    </main>
+  </section>
+
+  <!-- ============================== STICKERS ============================== -->
+  <section id="screen-stickers" class="screen" hidden aria-labelledby="stickers-title">
+    <header class="bar">
+      <button id="stickers-back" class="chip" type="button" aria-label="Back">← Back</button>
+      <button class="icon-btn" type="button" data-action="home" aria-label="Back to home">🏠</button>
+      <div class="bar-title">
+        <h2 id="stickers-title">My Stickers</h2>
+        <p id="stickers-sub" class="bar-sub">Earn stars to uncover pictures</p>
+      </div>
+      <button id="stickers-speak" class="icon-btn" type="button" aria-label="Say it again">🔊</button>
+    </header>
+    <div id="stickers-grid" class="set-grid"></div>
+
+    <div id="sticker-modal" class="mini-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="sticker-modal-title">
+      <div class="mini-dialog sticker-modal-dialog">
+        <header class="bar">
+          <button id="sticker-modal-close" class="chip" type="button" aria-label="Close">✕ Close</button>
+          <div class="bar-title">
+            <h3 id="sticker-modal-title">Sticker</h3>
+          </div>
+          <span class="bar-spacer" aria-hidden="true"></span>
+        </header>
+        <div id="sticker-modal-body" class="sticker-modal-body"></div>
+        <div class="fb-actions">
+          <button id="sticker-modal-go" class="btn btn-go" type="button">Go to set ➜</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== SOUND MATCH ============================== -->
+  <section id="screen-match" class="screen" hidden aria-labelledby="match-title">
+    <header class="bar">
+      <button id="match-back" class="chip" type="button" aria-label="Back">← Back</button>
+      <button class="icon-btn" type="button" data-action="home" aria-label="Back to home">🏠</button>
+      <div class="bar-title">
+        <h2 id="match-title">Sound match</h2>
+        <p id="match-sub" class="bar-sub">Listen and pick the letter</p>
+      </div>
+      <button id="match-speak" class="icon-btn" type="button" aria-label="Hear prompt again">🔊</button>
+    </header>
+
+    <main class="match-main">
+      <div id="match-modes" class="match-modes">
+        <button id="match-mode-en" class="chip" type="button" aria-pressed="true">ABC English</button>
+        <button id="match-mode-ta" class="chip" type="button" aria-pressed="false">அ தமிழ்</button>
+      </div>
+
+      <div id="match-prompt" class="match-prompt" aria-live="polite"></div>
+      <div id="match-tiles" class="match-tiles"></div>
+      <p id="match-msg" class="caption" aria-live="polite"></p>
+      <div id="match-done" class="colour-done-actions" hidden>
+        <button id="match-again" class="btn btn-go" type="button">↺ Play again</button>
+      </div>
+    </main>
+  </section>
+
+  <!-- ============================== COLOUR BY NUMBER ============================== -->
+  <section id="screen-colour" class="screen" hidden aria-labelledby="colour-title">
+    <header class="bar">
+      <button id="colour-back" class="chip" type="button" aria-label="Back">← Back</button>
+      <button class="icon-btn" type="button" data-action="home" aria-label="Back to home">🏠</button>
+      <div class="bar-title">
+        <h2 id="colour-title">Colour by number</h2>
+        <p id="colour-sub" class="bar-sub">Pick a picture to colour</p>
+      </div>
+      <button id="colour-speak" class="icon-btn" type="button" aria-label="Say it again">🔊</button>
+    </header>
+
+    <main class="colour-main">
+      <div id="colour-picker" class="set-grid colour-picker"></div>
+
+      <div id="colour-play" class="colour-play" hidden>
+        <div id="colour-legend" class="colour-legend" aria-label="Colour code"></div>
+        <div id="colour-canvas-wrap" class="colour-canvas-wrap">
+          <svg id="colour-svg" class="colour-svg" viewBox="0 0 100 100" role="img" aria-label="Colour by number picture"></svg>
+        </div>
+        <p id="colour-msg" class="caption" aria-live="polite"></p>
+        <div id="colour-done-actions" class="colour-done-actions" hidden>
+          <button id="colour-again" class="btn btn-soft" type="button">↺ Play again</button>
+          <button id="colour-new" class="btn btn-go" type="button">New picture ➜</button>
+        </div>
+      </div>
+    </main>
+  </section>
+
   <!-- ============================== MISSING NUMBERS ============================== -->
   <section id="screen-missing" class="screen" hidden aria-labelledby="missing-title">
     <header class="bar">
@@ -218,29 +367,11 @@
       <button id="missing-speak" class="icon-btn" type="button" aria-label="Say it again">🔊</button>
     </header>
 
-    <main class="trace-main">
-      <div id="missing-levels" class="home-chips"></div>
+    <main class="missing-main">
+      <div id="missing-levels" class="missing-levels"></div>
       <div id="caterpillar-strip" class="caterpillar-strip" role="list"></div>
-      <nav id="missing-toolbar" class="toolbar" aria-label="Missing numbers controls"></nav>
+      <nav id="missing-toolbar" class="toolbar missing-toolbar" aria-label="Missing numbers controls"></nav>
     </main>
-
-    <!-- Digit mini-board overlay -->
-    <div id="mini-overlay" class="mini-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="mini-prompt">
-      <div class="mini-dialog">
-        <header class="bar">
-          <button id="mini-close" class="chip" type="button" aria-label="Close">✕ Close</button>
-          <div class="bar-title">
-            <h3 id="mini-prompt">Write the missing number</h3>
-          </div>
-          <span class="bar-spacer" aria-hidden="true"></span>
-        </header>
-        <div id="mini-board" class="board" style="width:280px;height:280px;margin:10px auto;">
-          <canvas id="mini-bg" class="layer" aria-hidden="true"></canvas>
-          <canvas id="mini-ink" class="layer ink" role="img" aria-label="Digit writing area"></canvas>
-        </div>
-        <nav id="mini-toolbar" class="toolbar" aria-label="Digit board controls"></nav>
-      </div>
-    </div>
   </section>
 
   <!-- ============================== TRACE ============================== -->
@@ -264,6 +395,10 @@
           <!-- Score feedback overlay -->
           <div id="feedback" class="feedback" hidden role="status" aria-live="polite">
             <div id="fb-stars" class="fb-stars" aria-hidden="true"></div>
+            <div id="fb-reveal" class="fb-reveal" hidden>
+              <svg id="fb-reveal-svg" class="fb-reveal-svg" viewBox="0 0 100 100" aria-hidden="true"></svg>
+              <span id="fb-reveal-label" class="reveal-label"></span>
+            </div>
             <p id="fb-msg" class="fb-msg"></p>
             <p id="fb-detail" class="fb-detail"></p>
             <div class="fb-actions">
@@ -275,10 +410,32 @@
       </div>
 
       <p id="caption" class="caption" aria-live="polite"></p>
+      <div id="reveal-strip" class="reveal-strip" hidden aria-live="polite">
+        <svg id="reveal-svg" class="reveal-svg" viewBox="0 0 100 100" aria-hidden="true"></svg>
+        <span id="reveal-label" class="reveal-label"></span>
+      </div>
 
       <nav id="trace-toolbar" class="toolbar" aria-label="Tracing controls"></nav>
     </main>
   </section>
+
+  <!-- Shared digit mini-board overlay (used by Missing numbers & Count & write) -->
+  <div id="mini-overlay" class="mini-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="mini-prompt">
+    <div class="mini-dialog">
+      <header class="bar">
+        <button id="mini-close" class="chip" type="button" aria-label="Close">✕ Close</button>
+        <div class="bar-title">
+          <h3 id="mini-prompt">Write the missing number</h3>
+        </div>
+        <span class="bar-spacer" aria-hidden="true"></span>
+      </header>
+      <div id="mini-board" class="board" style="width:280px;height:280px;margin:10px auto;">
+        <canvas id="mini-bg" class="layer" aria-hidden="true"></canvas>
+        <canvas id="mini-ink" class="layer ink" role="img" aria-label="Digit writing area"></canvas>
+      </div>
+      <nav id="mini-toolbar" class="toolbar" aria-label="Digit board controls"></nav>
+    </div>
+  </div>
 
   <script src="./app.js" defer></script>
 </body>

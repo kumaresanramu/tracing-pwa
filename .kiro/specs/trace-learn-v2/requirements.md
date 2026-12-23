@@ -191,7 +191,7 @@ Reveal and sticker pictures shall be data shaped like `COLOUR_PICTURES` (a `REVE
 Reveal and sticker state shall be tracked per active profile, derived from existing progress where practical.
 
 **R9.5 Reveal calculation.**
-The reveal shall show floor(starredCount x regions / setSize) pieces, with at least one piece per starred item when regions >= setSize. The numbers set (0-100) uses a picture of about 10-12 regions.
+The reveal shall show ceil(starredCount x regions / setSize) pieces, capped at regions - 1 until the whole set is starred. The numbers set (0-100) uses a picture of about 10-12 regions.
 
 ## R10. Count and write
 

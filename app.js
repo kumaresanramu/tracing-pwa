@@ -52,6 +52,12 @@ const SCORING = {
 /** Tolerance multiplier (× layout.brush) for stroke-order and path scoring. */
 const STROKE_TOLERANCE = 2.5;
 
+/** Palm rejection thresholds (CSS px) while a stylus/pen or large contact is used (R6.3). */
+const PALM_REJECTION = {
+  area: 400,  // ignore touch with width × height > area while a pen pointer is active
+  width: 45,  // ignore very wide palm touches regardless of pen state
+};
+
 /** Colours used on the canvas (CSS colours live in style.css). */
 const COLOURS = {
   strokes: ["#FF4F9A", "#2EC4B6", "#4D96FF", "#FF8A1F", "#9B5DE5", "#22B573"], // cycles per stroke
@@ -253,6 +259,12 @@ const STROKE_DATA = {
   "7": { strokes: [ [[0.1,0],[0.9,0],[0.4,1]] ] },
   "8": { strokes: [ [[0.5,0],[0.397,0.021],[0.309,0.079],[0.251,0.167],[0.23,0.27],[0.251,0.373],[0.309,0.461],[0.397,0.519],[0.5,0.54],[0.63,0.558],[0.74,0.607],[0.814,0.682],[0.84,0.77],[0.814,0.858],[0.74,0.933],[0.63,0.982],[0.5,1],[0.37,0.982],[0.26,0.933],[0.186,0.858],[0.16,0.77],[0.186,0.682],[0.26,0.607],[0.37,0.558],[0.5,0.54]] ] },
   "9": { strokes: [ [[0.8,0.28],[0.77,0.159],[0.687,0.061],[0.567,0.007],[0.433,0.007],[0.313,0.061],[0.23,0.159],[0.2,0.28],[0.23,0.401],[0.313,0.499],[0.433,0.553],[0.567,0.553],[0.687,0.499],[0.77,0.401],[0.8,0.28]], [[0.8,0.28],[0.8,0.6],[0.7,0.88],[0.45,1]] ] },
+  "shape:circle": { strokes: [ [[0.5,0.5],[0.309,0.519],[0.146,0.573],[0.038,0.654],[0,0.75],[0.038,0.846],[0.146,0.927],[0.309,0.981],[0.5,1],[0.691,0.981],[0.854,0.927],[0.962,0.846],[1,0.75],[0.962,0.654],[0.854,0.573],[0.691,0.519],[0.5,0.5]] ] },
+  "shape:square": { sharp: true, strokes: [ [[0.08,0.54],[0.92,0.54],[0.92,0.96],[0.08,0.96],[0.08,0.54]] ] },
+  "shape:triangle": { sharp: true, strokes: [ [[0.5,0.52],[0.92,0.96],[0.08,0.96],[0.5,0.52]] ] },
+  "shape:wave": { strokes: [ [[0,0.75],[0.125,0.5],[0.25,0.75],[0.375,1],[0.5,0.75],[0.625,0.5],[0.75,0.75],[0.875,1],[1,0.75]] ] },
+  "shape:zigzag": { sharp: true, strokes: [ [[0.02,0.95],[0.18,0.55],[0.34,0.95],[0.5,0.55],[0.66,0.95],[0.82,0.55],[0.98,0.95]] ] },
+  "shape:loops": { strokes: [ [[0.02,0.95],[0.12,0.72],[0.22,0.52],[0.30,0.55],[0.28,0.78],[0.18,0.95],[0.34,0.95],[0.46,0.72],[0.56,0.52],[0.64,0.55],[0.62,0.78],[0.52,0.95],[0.68,0.95],[0.80,0.72],[0.90,0.52],[0.98,0.68]] ] },
 };
 
 /* =====================================================================
@@ -345,6 +357,13 @@ function placementOf(char) {
 
 /** Map a single [x, y] waypoint from line space into board pixel coordinates. */
 function mapLinePoint([lx, ly], layout) {
+  if (layout.isSquareShape) {
+    const side = Math.min(layout.size * 0.56, (layout.base - layout.top) * 0.88);
+    const x0 = layout.size / 2 - side / 2;
+    const y0 = (layout.top + layout.base) / 2 - side / 2;
+    const normY = (ly - 0.5) / 0.5;
+    return { x: x0 + lx * side, y: y0 + normY * side };
+  }
   const x = layout.glyphLeft + lx * layout.glyphWidth;
   const { top, mid, base, size, isCapOrDigit } = layout;
   let y;
@@ -398,13 +417,50 @@ function smoothPolyline(pts, subdiv = 4) {
   return out;
 }
 
-/** Map all strokes of a STROKE_DATA entry into board pixel coordinates (with curve smoothing). */
+/** Map all strokes of a STROKE_DATA entry into board pixel coordinates (centerline-fitted + smooth curves). */
 function mapStrokesToBoard(strokeData, layout) {
   const dots = strokeData.dots || [];
+  const sharp = !!strokeData.sharp;
+
+  // For single Latin glyphs (not shapes/multi-digit), fit STROKE_DATA's [minX..maxX]
+  // to the font glyph's centerline box so stems, bars, and start dots land inside the ink.
+  let minX = Infinity, maxX = -Infinity;
+  if (!layout.isShape && !layout.isSquareShape) {
+    for (const pts of strokeData.strokes) {
+      for (const [lx] of pts) {
+        if (lx < minX) minX = lx;
+        if (lx > maxX) maxX = lx;
+      }
+    }
+  }
+  const spanX = maxX - minX;
+  const fitX = !layout.isShape && !layout.isSquareShape && Number.isFinite(spanX);
+  const insetX = Math.min(layout.glyphWidth * 0.22, layout.brush * 0.58);
+  const insetY = (layout.base - layout.top) * 0.065;
+
+  const mapPt = ([lx, ly]) => {
+    if (fitX) {
+      const targetLeft = layout.glyphLeft + insetX;
+      const targetWidth = Math.max(1, layout.glyphWidth - 2 * insetX);
+      const nx = spanX < 0.08 ? 0.5 : (lx - minX) / spanX;
+      const basePt = mapLinePoint([lx, ly], layout);
+      let y = basePt.y;
+      if (layout.isCapOrDigit) {
+        y = (layout.top + insetY) + ly * ((layout.base - insetY) - (layout.top + insetY));
+      } else if (ly <= 0.05) {
+        y = basePt.y + insetY;
+      } else if (ly >= 0.95 && ly <= 1.05) {
+        y = basePt.y - insetY * 0.8;
+      }
+      return { x: targetLeft + nx * targetWidth, y };
+    }
+    return mapLinePoint([lx, ly], layout);
+  };
+
   return {
     strokes: strokeData.strokes.map((pts, idx) => {
-      const mapped = pts.map((pt) => mapLinePoint(pt, layout));
-      return dots.includes(idx) ? mapped : smoothPolyline(mapped, 4);
+      const mapped = pts.map(mapPt);
+      return (dots.includes(idx) || sharp) ? mapped : smoothPolyline(mapped, 4);
     }),
     dots,
   };
@@ -457,12 +513,311 @@ function tamilWordItems(list) {
 
 /** Activities registry (drives home buttons, parent toggles, and route guards). */
 const ACTIVITIES = [
-  { id: "write", route: "#/write/upper/0", label: "Write on lines", emoji: "✏️", defaultEnabled: true },
+  { id: "write", route: "#/write/upper/0", label: "Write on lines", emoji: "✏️", defaultEnabled: true, showOnHome: false },
   { id: "missing", route: "#/missing", label: "Missing numbers", emoji: "🐛", defaultEnabled: true },
   { id: "colour", route: "#/colour", label: "Colour by number", emoji: "🎨", defaultEnabled: true },
   { id: "match", route: "#/match", label: "Sound match", emoji: "🔊", defaultEnabled: true },
+  { id: "stickers", route: "#/stickers", label: "Stickers", emoji: "🏅", defaultEnabled: true },
   { id: "count", route: "#/count", label: "Count & write", emoji: "🔢", defaultEnabled: true },
   { id: "patterns", route: "#/patterns", label: "Patterns & shapes", emoji: "🧩", defaultEnabled: true },
+];
+
+/** Inline SVG magic-reveal pictures (R9.3). One entry per content set. */
+const REVEAL_PICTURES = [
+  {
+    id: "upper", name: "Capital Letters", emoji: "⭐", viewBox: "0 0 100 100",
+    regions: [
+      { n: 1, c: "#FF6B6B", d: "M50 6 L61 36 L94 36 L67 56 L78 88 L50 68 L22 88 L33 56 L6 36 L39 36 Z" },
+      { n: 2, c: "#FFC93C", d: "M50 20 L57 40 L78 40 L61 52 L67 72 L50 59 L33 72 L39 52 L22 40 L43 40 Z" },
+      { n: 3, c: "#2EC4B6", d: "M50 32 L54 44 L67 44 L56 52 L60 64 L50 56 L40 64 L44 52 L33 44 L46 44 Z" },
+      { n: 4, c: "#4D96FF", d: "M12 12 A8 8 0 1 0 28 12 A8 8 0 1 0 12 12 Z" },
+      { n: 5, c: "#9B5DE5", d: "M72 12 A8 8 0 1 0 88 12 A8 8 0 1 0 72 12 Z" },
+      { n: 6, c: "#F15BB5", d: "M42 86 A8 8 0 1 0 58 86 A8 8 0 1 0 42 86 Z" },
+    ],
+  },
+  {
+    id: "lower", name: "Small Letters", emoji: "🌈", viewBox: "0 0 100 100",
+    regions: [
+      { n: 1, c: "#FF6B6B", d: "M10 80 A40 40 0 0 1 90 80 H78 A28 28 0 0 0 22 80 Z" },
+      { n: 2, c: "#FF8A5B", d: "M22 80 A28 28 0 0 1 78 80 H66 A16 16 0 0 0 34 80 Z" },
+      { n: 3, c: "#FFC93C", d: "M34 80 A16 16 0 0 1 66 80 H56 A6 6 0 0 0 44 80 Z" },
+      { n: 4, c: "#2EC4B6", d: "M8 78 A10 10 0 1 0 28 78 A10 10 0 1 0 8 78 Z" },
+      { n: 5, c: "#4D96FF", d: "M72 78 A10 10 0 1 0 92 78 A10 10 0 1 0 72 78 Z" },
+      { n: 6, c: "#9B5DE5", d: "M40 24 L50 8 L60 24 Z" },
+    ],
+  },
+  {
+    id: "numbers", name: "Numbers 0–100", emoji: "🚀", viewBox: "0 0 100 100",
+    regions: [
+      { n: 1, c: "#4D96FF", d: "M4 4 H50 V33 H4 Z" },
+      { n: 2, c: "#4D96FF", d: "M50 4 H96 V33 H50 Z" },
+      { n: 3, c: "#9B5DE5", d: "M4 33 H50 V66 H4 Z" },
+      { n: 4, c: "#9B5DE5", d: "M50 33 H96 V66 H50 Z" },
+      { n: 5, c: "#2EC4B6", d: "M4 66 H50 V96 H4 Z" },
+      { n: 6, c: "#2EC4B6", d: "M50 66 H96 V96 H50 Z" },
+      { n: 7, c: "#FF6B6B", d: "M50 10 L36 32 H64 Z" },
+      { n: 8, c: "#FFC93C", d: "M36 32 H64 V74 H36 Z" },
+      { n: 9, c: "#FF6B6B", d: "M36 56 L18 76 H36 Z M64 56 L82 76 H64 Z" },
+      { n: 10, c: "#FF8A5B", d: "M40 74 L50 92 L60 74 Z" },
+    ],
+  },
+  {
+    id: "tamil-vowels", name: "Tamil Vowels", emoji: "🌸", viewBox: "0 0 100 100",
+    regions: [
+      { n: 1, c: "#FF6B6B", d: "M50 10 A16 16 0 1 0 50 42 A16 16 0 1 0 50 10 Z" },
+      { n: 2, c: "#F15BB5", d: "M16 32 A16 16 0 1 0 48 32 A16 16 0 1 0 16 32 Z" },
+      { n: 3, c: "#F15BB5", d: "M52 32 A16 16 0 1 0 84 32 A16 16 0 1 0 52 32 Z" },
+      { n: 4, c: "#9B5DE5", d: "M24 54 A16 16 0 1 0 56 54 A16 16 0 1 0 24 54 Z" },
+      { n: 5, c: "#9B5DE5", d: "M44 54 A16 16 0 1 0 76 54 A16 16 0 1 0 44 54 Z" },
+      { n: 6, c: "#FFC93C", d: "M50 32 A14 14 0 1 0 50 60 A14 14 0 1 0 50 32 Z" },
+    ],
+  },
+  {
+    id: "tamil-consonants", name: "Tamil Consonants", emoji: "🦋", viewBox: "0 0 100 100",
+    regions: [
+      { n: 1, c: "#9B5DE5", d: "M44 48 C10 10 4 44 44 52 Z" },
+      { n: 2, c: "#9B5DE5", d: "M56 48 C90 10 96 44 56 52 Z" },
+      { n: 3, c: "#2EC4B6", d: "M44 52 C14 54 14 88 44 76 Z" },
+      { n: 4, c: "#2EC4B6", d: "M56 52 C86 54 86 88 56 76 Z" },
+      { n: 5, c: "#FFC93C", d: "M44 26 A6 6 0 1 1 56 26 V80 A6 6 0 1 1 44 80 Z" },
+    ],
+  },
+  {
+    id: "tamil-words", name: "Tamil Words", emoji: "🏆", viewBox: "0 0 100 100",
+    regions: [
+      { n: 1, c: "#FFC93C", d: "M24 14 H76 V48 Q76 68 50 68 Q24 68 24 48 Z" },
+      { n: 2, c: "#FF8A5B", d: "M12 20 H24 V44 H12 Z M76 20 H88 V44 H76 Z" },
+      { n: 3, c: "#FFC93C", d: "M44 68 H56 V82 H44 Z" },
+      { n: 4, c: "#9B5DE5", d: "M28 82 H72 V94 H28 Z" },
+      { n: 5, c: "#FFFFFF", d: "M50 28 L54 39 L65 39 L56 46 L59 57 L50 50 L41 57 L44 46 L35 39 L46 39 Z" },
+    ],
+  },
+];
+
+/** Pattern completion definitions (R11.2). Growing patterns grow by quantity (no number emoji). */
+const PATTERN_DEFS = [
+  { id: "ab", level: 0, seq: ["⭐", "🔵", "⭐", "🔵"], answer: "⭐", distractors: ["🔵", "🔺"] },
+  { id: "ab2", level: 0, seq: ["❤️", "🟩", "❤️", "🟩"], answer: "❤️", distractors: ["🟩", "⭐"] },
+  { id: "abb", level: 1, seq: ["🔺", "🔵", "🔵", "🔺", "🔵"], answer: "🔵", distractors: ["🔺", "⭐"] },
+  { id: "aab", level: 1, seq: ["⭐", "⭐", "❤️", "⭐", "⭐"], answer: "❤️", distractors: ["⭐", "🟩"] },
+  { id: "abc", level: 2, seq: ["🔺", "🔵", "⭐", "🔺", "🔵"], answer: "⭐", distractors: ["🔺", "🔵"] },
+  { id: "grow1", level: 2, seq: ["⭐", "⭐⭐", "⭐⭐⭐"], answer: "⭐⭐⭐⭐", distractors: ["⭐⭐", "⭐⭐⭐"] },
+  { id: "grow2", level: 2, seq: ["❤️", "❤️❤️", "❤️❤️❤️"], answer: "❤️❤️❤️❤️", distractors: ["❤️", "❤️❤️"] },
+];
+
+/** Pre-writing shapes traced on the four-line board (R11.3). */
+const PREWRITING_SHAPES = [
+  { text: "shape:circle", label: "Circle", emoji: "⭕", colour: "#4D96FF", speak: [{ text: "Circle", lang: "english" }] },
+  { text: "shape:square", label: "Square", emoji: "🟦", colour: "#2EC4B6", speak: [{ text: "Square", lang: "english" }] },
+  { text: "shape:triangle", label: "Triangle", emoji: "🔺", colour: "#FF6B6B", speak: [{ text: "Triangle", lang: "english" }] },
+  { text: "shape:wave", label: "Wave", emoji: "〰️", colour: "#9B5DE5", speak: [{ text: "Wave", lang: "english" }] },
+  { text: "shape:zigzag", label: "Zig-zag", emoji: "⚡", colour: "#FFC93C", speak: [{ text: "Zig zag", lang: "english" }] },
+  { text: "shape:loops", label: "Loops", emoji: "➰", colour: "#F15BB5", speak: [{ text: "Loops", lang: "english" }] },
+];
+
+const SHAPE_SET = {
+  id: "shapes",
+  name: "Shapes",
+  script: "latin",
+  noun: "shape",
+  isShapes: true,
+  items: PREWRITING_SHAPES,
+};
+
+/** Emoji choices for Count & write (R10.2). */
+const COUNTING_EMOJI = ["🍎", "🐶", "🐱", "⭐", "🎈", "🍕", "🌸", "🚗", "🦋", "🎉", "🐟"];
+
+/** Colour-by-number palette (R4.2). */
+const COLOUR_PALETTE = [
+  { n: 1, name: "Red", colour: "#FF6B6B" },
+  { n: 2, name: "Yellow", colour: "#FFC93C" },
+  { n: 3, name: "Green", colour: "#2EC4B6" },
+  { n: 4, name: "Blue", colour: "#4D96FF" },
+  { n: 5, name: "Purple", colour: "#9B5DE5" },
+];
+
+/** Inline SVG picture data for Colour by number (R4.5). */
+const COLOUR_PICTURES = [
+  {
+    id: "sun",
+    name: "Sun",
+    emoji: "☀️",
+    level: "Easy",
+    colour: "#FFC93C",
+    viewBox: "0 0 100 100",
+    regions: [
+      { n: 4, d: "M4 4 H96 V96 H4 Z", lx: 15, ly: 16 },
+      { n: 2, d: "M50 24 A26 26 0 1 0 50 76 A26 26 0 1 0 50 24 Z", lx: 50, ly: 50 },
+      { n: 1, d: "M50 4 L43 20 L57 20 Z", lx: 50, ly: 14 },
+      { n: 1, d: "M50 96 L43 80 L57 80 Z", lx: 50, ly: 86 },
+      { n: 1, d: "M4 50 L20 43 L20 57 Z", lx: 14, ly: 50 },
+      { n: 1, d: "M96 50 L80 43 L80 57 Z", lx: 86, ly: 50 },
+    ],
+  },
+  {
+    id: "apple",
+    name: "Apple",
+    emoji: "🍎",
+    level: "Easy",
+    colour: "#FF6B6B",
+    viewBox: "0 0 100 100",
+    regions: [
+      { n: 2, d: "M4 4 H96 V96 H4 Z", lx: 15, ly: 16 },
+      { n: 3, d: "M50 24 Q60 6 80 12 Q72 28 50 26 Z", lx: 65, ly: 17 },
+      { n: 3, d: "M46 8 H54 V28 H46 Z", lx: 50, ly: 18 },
+      { n: 1, d: "M50 28 C20 20 12 60 32 88 C42 96 50 88 50 88 C50 88 58 96 68 88 C88 60 80 20 50 28 Z", lx: 50, ly: 58 },
+    ],
+  },
+  {
+    id: "fish",
+    name: "Fish",
+    emoji: "🐟",
+    level: "Easy",
+    colour: "#2EC4B6",
+    viewBox: "0 0 100 100",
+    regions: [
+      { n: 4, d: "M4 4 H96 V96 H4 Z", lx: 16, ly: 16 },
+      { n: 1, d: "M6 26 L30 50 L6 74 Z", lx: 15, ly: 50 },
+      { n: 1, d: "M42 26 Q56 8 72 28 Z", lx: 57, ly: 20 },
+      { n: 1, d: "M42 74 Q56 92 72 72 Z", lx: 57, ly: 80 },
+      { n: 2, d: "M26 50 Q42 18 92 50 Q42 82 26 50 Z", lx: 56, ly: 50 },
+    ],
+  },
+  {
+    id: "flower",
+    name: "Flower",
+    emoji: "🌸",
+    level: "Medium",
+    colour: "#F15BB5",
+    viewBox: "0 0 100 100",
+    regions: [
+      { n: 3, d: "M45 50 H55 V94 H45 Z", lx: 50, ly: 82 },
+      { n: 3, d: "M45 78 Q22 64 16 78 Q28 92 45 84 Z", lx: 29, ly: 78 },
+      { n: 3, d: "M55 78 Q78 64 84 78 Q72 92 55 84 Z", lx: 71, ly: 78 },
+      { n: 1, d: "M50 8 A16 16 0 1 0 50 40 A16 16 0 1 0 50 8 Z", lx: 50, ly: 22 },
+      { n: 5, d: "M16 26 A16 16 0 1 0 48 26 A16 16 0 1 0 16 26 Z", lx: 30, ly: 32 },
+      { n: 5, d: "M52 26 A16 16 0 1 0 84 26 A16 16 0 1 0 52 26 Z", lx: 70, ly: 32 },
+      { n: 1, d: "M24 44 A16 16 0 1 0 56 44 A16 16 0 1 0 24 44 Z", lx: 36, ly: 54 },
+      { n: 1, d: "M44 44 A16 16 0 1 0 76 44 A16 16 0 1 0 44 44 Z", lx: 64, ly: 54 },
+      { n: 2, d: "M50 28 A14 14 0 1 0 50 56 A14 14 0 1 0 50 28 Z", lx: 50, ly: 42 },
+    ],
+  },
+  {
+    id: "car",
+    name: "Car",
+    emoji: "🚗",
+    level: "Medium",
+    colour: "#4D96FF",
+    viewBox: "0 0 100 100",
+    regions: [
+      { n: 2, d: "M4 4 H96 V76 H4 Z", lx: 15, ly: 16 },
+      { n: 5, d: "M4 76 H96 V96 H4 Z", lx: 50, ly: 88 },
+      { n: 4, d: "M28 28 H72 L82 50 H18 Z", lx: 50, ly: 40 },
+      { n: 1, d: "M10 50 H90 V74 H10 Z", lx: 50, ly: 62 },
+      { n: 5, d: "M26 62 A12 12 0 1 0 26 86 A12 12 0 1 0 26 62 Z", lx: 26, ly: 74 },
+      { n: 5, d: "M74 62 A12 12 0 1 0 74 86 A12 12 0 1 0 74 62 Z", lx: 74, ly: 74 },
+    ],
+  },
+  {
+    id: "rocket",
+    name: "Rocket",
+    emoji: "🚀",
+    level: "Medium",
+    colour: "#9B5DE5",
+    viewBox: "0 0 100 100",
+    regions: [
+      { n: 5, d: "M4 4 H96 V96 H4 Z", lx: 15, ly: 16 },
+      { n: 1, d: "M50 6 L34 32 H66 Z", lx: 50, ly: 22 },
+      { n: 1, d: "M34 56 L14 80 H34 Z", lx: 26, ly: 71 },
+      { n: 1, d: "M66 56 L86 80 H66 Z", lx: 74, ly: 71 },
+      { n: 2, d: "M38 78 L50 96 L62 78 Z", lx: 50, ly: 86 },
+      { n: 4, d: "M34 32 H66 V78 H34 Z", lx: 50, ly: 64 },
+      { n: 2, d: "M50 38 A10 10 0 1 0 50 58 A10 10 0 1 0 50 38 Z", lx: 50, ly: 48 },
+    ],
+  },
+  {
+    id: "pongal",
+    name: "Pongal pot",
+    emoji: "🍯",
+    level: "Medium",
+    colour: "#FF8A5B",
+    viewBox: "0 0 100 100",
+    regions: [
+      { n: 3, d: "M10 10 H24 V92 H10 Z", lx: 17, ly: 24 },
+      { n: 3, d: "M76 10 H90 V92 H76 Z", lx: 83, ly: 24 },
+      { n: 2, d: "M30 34 Q36 10 50 18 Q64 10 70 34 Z", lx: 50, ly: 26 },
+      { n: 5, d: "M28 34 H72 V44 H28 Z", lx: 50, ly: 39 },
+      { n: 1, d: "M26 44 Q18 68 32 88 H68 Q82 68 74 44 Z", lx: 50, ly: 61 },
+      { n: 5, d: "M27 72 H73 V82 H27 Z", lx: 50, ly: 77 },
+    ],
+  },
+  {
+    id: "butterfly",
+    name: "Butterfly",
+    emoji: "🦋",
+    level: "Harder",
+    colour: "#9B5DE5",
+    viewBox: "0 0 100 100",
+    regions: [
+      { n: 1, d: "M44 48 C10 8 2 44 44 52 Z", lx: 25, ly: 34 },
+      { n: 1, d: "M56 48 C90 8 98 44 56 52 Z", lx: 75, ly: 34 },
+      { n: 2, d: "M44 52 C14 54 14 90 44 78 Z", lx: 29, ly: 69 },
+      { n: 2, d: "M56 52 C86 54 86 90 56 78 Z", lx: 71, ly: 69 },
+      { n: 3, d: "M44 26 A6 6 0 1 1 56 26 V80 A6 6 0 1 1 44 80 Z", lx: 50, ly: 52 },
+      { n: 4, d: "M24 22 A8 8 0 1 0 24 38 A8 8 0 1 0 24 22 Z", lx: 24, ly: 30 },
+      { n: 5, d: "M76 22 A8 8 0 1 0 76 38 A8 8 0 1 0 76 22 Z", lx: 76, ly: 30 },
+    ],
+  },
+  {
+    id: "peacock",
+    name: "Peacock",
+    emoji: "🦚",
+    level: "Harder",
+    colour: "#2EC4B6",
+    viewBox: "0 0 100 100",
+    regions: [
+      { n: 3, d: "M50 58 L10 40 A44 44 0 0 1 32 14 Z", lx: 28, ly: 34 },
+      { n: 5, d: "M50 58 L32 14 A44 44 0 0 1 68 14 Z", lx: 50, ly: 24 },
+      { n: 3, d: "M50 58 L68 14 A44 44 0 0 1 90 40 Z", lx: 72, ly: 34 },
+      { n: 2, d: "M50 58 L6 66 A44 44 0 0 1 10 40 Z", lx: 20, ly: 52 },
+      { n: 2, d: "M50 58 L90 40 A44 44 0 0 1 94 66 Z", lx: 80, ly: 52 },
+      { n: 4, d: "M34 56 A16 20 0 1 0 66 56 A16 20 0 1 0 34 56 Z", lx: 50, ly: 66 },
+      { n: 4, d: "M42 36 A8 8 0 1 0 58 36 A8 8 0 1 0 42 36 Z", lx: 50, ly: 36 },
+      { n: 1, d: "M56 33 L68 36 L56 40 Z", lx: 60, ly: 37 },
+    ],
+  },
+  {
+    id: "beachball",
+    name: "Beach ball",
+    emoji: "🏐",
+    level: "Harder",
+    colour: "#4D96FF",
+    viewBox: "0 0 100 100",
+    regions: [
+      { n: 1, d: "M50 10 A40 40 0 0 0 12 38 L50 50 Z", lx: 34, ly: 29 },
+      { n: 2, d: "M12 38 A40 40 0 0 0 26 82 L50 50 Z", lx: 25, ly: 58 },
+      { n: 3, d: "M26 82 A40 40 0 0 0 74 82 L50 50 Z", lx: 50, ly: 76 },
+      { n: 4, d: "M74 82 A40 40 0 0 0 88 38 L50 50 Z", lx: 75, ly: 58 },
+      { n: 5, d: "M88 38 A40 40 0 0 0 50 10 L50 50 Z", lx: 66, ly: 29 },
+      { n: 2, d: "M50 38 A12 12 0 1 0 50 62 A12 12 0 1 0 50 38 Z", lx: 50, ly: 50 },
+    ],
+  },
+  {
+    id: "house",
+    name: "House",
+    emoji: "🏠",
+    level: "Harder",
+    colour: "#FF6B6B",
+    viewBox: "0 0 100 100",
+    regions: [
+      { n: 4, d: "M4 4 H96 V76 H4 Z", lx: 15, ly: 16 },
+      { n: 3, d: "M4 76 H96 V96 H4 Z", lx: 84, ly: 86 },
+      { n: 1, d: "M16 44 L50 14 L84 44 Z", lx: 50, ly: 32 },
+      { n: 2, d: "M24 44 H76 V84 H24 Z", lx: 35, ly: 58 },
+      { n: 5, d: "M44 60 H58 V84 H44 Z", lx: 51, ly: 72 },
+      { n: 4, d: "M61 52 H72 V64 H61 Z", lx: 66.5, ly: 58 },
+    ],
+  },
 ];
 
 /** Missing-numbers difficulty levels (R3.4). */
@@ -470,6 +825,9 @@ const MISSING_LEVELS = [
   { id: "ten", label: "0–10", min: 0, max: 10, step: 1, blanks: 2 },
   { id: "twenty", label: "0–20", min: 0, max: 20, step: 1, blanks: 2 },
   { id: "hundred", label: "0–100", min: 0, max: 100, step: 1, blanks: 3 },
+  { id: "twos", label: "By 2s", min: 0, max: 20, step: 2, blanks: 2 },
+  { id: "fives", label: "By 5s", min: 0, max: 50, step: 5, blanks: 2 },
+  { id: "tens", label: "By 10s", min: 0, max: 100, step: 10, blanks: 2 },
 ];
 const LETTER_FAMILIES = [
   { id: "descenders", setId: "lower", label: "Tail letters g j p q y", emoji: "🐯", chars: ["g", "j", "p", "q", "y"] },
@@ -620,6 +978,11 @@ const screens = {
   row: $("screen-row"),
   write: $("screen-write"),
   missing: $("screen-missing"),
+  colour: $("screen-colour"),
+  match: $("screen-match"),
+  stickers: $("screen-stickers"),
+  count: $("screen-count"),
+  patterns: $("screen-patterns"),
   trace: $("screen-trace"),
 };
 let profilePickedThisLaunch = false;
@@ -648,6 +1011,7 @@ function route() {
 
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   stopShowMe();
+  stopCounting();
 
   if (parts[0] === "profiles") return showProfiles();
   if (parts[0] === "parent") return showParent();
@@ -670,7 +1034,19 @@ function route() {
   }
 
   if (parts[0] === "missing") return showMissing();
+  if (parts[0] === "colour") return showColourPicker();
+  if (parts[0] === "match") return showMatch();
+  if (parts[0] === "stickers") return showStickers();
+  if (parts[0] === "count") return showCount();
+  if (parts[0] === "patterns") return showPatterns();
   if (parts[0] === "write") {
+    if (parts[1] === "shapes") {
+      if (!isActivityEnabled("patterns")) return showHome();
+      const index = clamp(parseInt(parts[2], 10) || 0, 0, SHAPE_SET.items.length - 1);
+      originPickerHash = "#/patterns";
+      patternsState.tab = "shapes";
+      return showWrite(SHAPE_SET, index);
+    }
     if (!isActivityEnabled("write")) return showHome();
     const set = CONTENT_SETS.find((s) => s.id === parts[1]) || familySetFor(parts[1]);
     if (!set) return showHome();
@@ -706,35 +1082,115 @@ function showScreen(name) {
 function showHome() {
   Speech.stop();
   const grid = $("set-grid");
-  grid.replaceChildren(
-    ...CONTENT_SETS.map((set) => {
-      const done = set.items.filter((item) => starsOf(set, item) > 0).length;
-      return el("button", {
+  const setCards = CONTENT_SETS.map((set) => {
+    const done = set.items.filter((item) => starsOf(set, item) > 0).length;
+    return el("button", {
+      className: "set-btn",
+      type: "button",
+      style: `--c:${set.colour}`,
+      onclick: () => navigate(pickerHash(set)),
+    }, [
+      el("span", { className: "glyphs" + (set.script === "tamil" ? " ta" : "") }, set.glyphs),
+      el("span", { className: "name" }, set.name),
+      set.nameTa ? el("span", { className: "name-ta" }, set.nameTa) : null,
+      el("span", { className: "progress" }, `⭐ ${done} / ${set.items.length}`),
+    ]);
+  });
+  if (isActivityEnabled("missing")) {
+    setCards.push(
+      el("button", {
         className: "set-btn",
         type: "button",
-        style: `--c:${set.colour}`,
-        onclick: () => navigate(pickerHash(set)),
+        style: "--c:#22B573",
+        onclick: () => navigate("#/missing"),
       }, [
-        el("span", { className: "glyphs" + (set.script === "tamil" ? " ta" : "") }, set.glyphs),
-        el("span", { className: "name" }, set.name),
-        set.nameTa ? el("span", { className: "name-ta" }, set.nameTa) : null,
-        el("span", { className: "progress" }, `⭐ ${done} / ${set.items.length}`),
-      ]);
-    })
-  );
+        el("span", { className: "glyphs" }, "1 ? 3"),
+        el("span", { className: "name", style: "word-break:keep-all;overflow-wrap:normal;" }, "Missing numbers"),
+      ])
+    );
+  }
+  if (isActivityEnabled("colour")) {
+    setCards.push(
+      el("button", {
+        className: "set-btn",
+        type: "button",
+        style: "--c:#F59E0B",
+        onclick: () => navigate("#/colour"),
+      }, [
+        el("span", { className: "glyphs" }, "🎨"),
+        el("span", { className: "name", style: "word-break:keep-all;overflow-wrap:normal;" }, "Colour by number"),
+      ])
+    );
+  }
+  if (isActivityEnabled("match")) {
+    setCards.push(
+      el("button", {
+        className: "set-btn",
+        type: "button",
+        style: "--c:#9B5DE5",
+        onclick: () => navigate("#/match"),
+      }, [
+        el("span", { className: "glyphs" }, "🔊"),
+        el("span", { className: "name", style: "word-break:keep-all;overflow-wrap:normal;" }, "Sound match"),
+      ])
+    );
+  }
+  if (isActivityEnabled("stickers")) {
+    setCards.push(
+      el("button", {
+        className: "set-btn",
+        type: "button",
+        style: "--c:#EC4899",
+        onclick: () => navigate("#/stickers"),
+      }, [
+        el("span", { className: "glyphs" }, "🏅"),
+        el("span", { className: "name", style: "word-break:keep-all;overflow-wrap:normal;" }, "Stickers"),
+      ])
+    );
+  }
+  if (isActivityEnabled("count")) {
+    setCards.push(
+      el("button", {
+        className: "set-btn",
+        type: "button",
+        style: "--c:#FF8A5B",
+        onclick: () => navigate("#/count"),
+      }, [
+        el("span", { className: "glyphs" }, "🔢"),
+        el("span", { className: "name", style: "word-break:keep-all;overflow-wrap:normal;" }, "Count & write"),
+      ])
+    );
+  }
+  if (isActivityEnabled("patterns")) {
+    setCards.push(
+      el("button", {
+        className: "set-btn",
+        type: "button",
+        style: "--c:#2EC4B6",
+        onclick: () => navigate("#/patterns"),
+      }, [
+        el("span", { className: "glyphs" }, "🧩"),
+        el("span", { className: "name", style: "word-break:keep-all;overflow-wrap:normal;" }, "Patterns & shapes"),
+      ])
+    );
+  }
+  grid.replaceChildren(...setCards);
+
   const actGrid = $("activity-grid");
   if (actGrid) {
     actGrid.replaceChildren(
-      ...ACTIVITIES.filter((a) => isActivityEnabled(a.id)).map((a) =>
-        el("button", {
-          className: "activity-btn",
-          type: "button",
-          onclick: () => navigate(a.route),
-        }, [
-          el("span", { className: "a-emoji" }, a.emoji),
-          el("span", {}, a.label),
-        ])
-      )
+      ...ACTIVITIES
+        .filter((a) => isActivityEnabled(a.id) && a.id !== "missing" && a.id !== "colour" && a.id !== "match" && a.id !== "stickers" && a.id !== "count" && a.id !== "patterns" && a.showOnHome !== false)
+        .map((a) =>
+          el("button", {
+            className: "activity-btn",
+            type: "button",
+            onclick: () => navigate(a.route),
+          }, [
+            el("span", { className: "a-emoji" }, a.emoji),
+            el("span", {}, a.label),
+          ])
+        )
     );
   }
 
@@ -900,32 +1356,29 @@ function renderParentSettings() {
   soundBtn.onclick = () => {
     settings.sound = !settings.sound;
     saveSettings();
-    if (!settings.sound) Speech.stop();
-    const actGrid = $("activity-grid");
-  if (actGrid) {
-    actGrid.replaceChildren(
-      ...ACTIVITIES.filter((a) => isActivityEnabled(a.id)).map((a) =>
-        el("button", {
-          className: "activity-btn",
-          type: "button",
-          onclick: () => navigate(a.route),
-        }, [
-          el("span", { className: "a-emoji" }, a.emoji),
-          el("span", {}, a.label),
-        ])
-      )
-    );
-  }
-
-  updateSoundButton();
+    if (!settings.sound) { Speech.stop(); stopCounting(); }
+    updateSoundButton();
     soundBtn.textContent = settings.sound ? "🔊 Sound on" : "🔇 Sound off";
   };
 
   $("parent-profiles").replaceChildren(
-    ...prof.list.map((p) =>
-      el("div", { className: "parent-row" }, [
-        el("span", {}, `${p.emoji} ${p.name}${p.id === prof.activeId ? " (active)" : ""}`),
+    ...prof.list.map((p) => {
+      const pStars = Object.values(prof.byProfile[p.id]?.progress || {}).reduce((s, n) => s + (n || 0), 0);
+      return el("div", { className: "parent-row" }, [
+        el("span", {}, `${p.emoji} ${p.name}${p.id === prof.activeId ? " (active)" : ""} · ⭐ ${pStars}`),
         el("div", { className: "parent-row-actions" }, [
+          el("button", {
+            className: "mini-btn",
+            type: "button",
+            onclick: () => {
+              const next = window.prompt("Profile name:", p.name);
+              if (next && next.trim()) {
+                p.name = next.trim().slice(0, 20);
+                saveProfiles();
+                renderParentSettings();
+              }
+            },
+          }, "Rename"),
           p.id !== prof.activeId ? el("button", {
             className: "mini-btn",
             type: "button",
@@ -947,8 +1400,8 @@ function renderParentSettings() {
             },
           }, "Remove") : null,
         ]),
-      ])
-    )
+      ]);
+    })
   );
 
   const addBtn = $("parent-add-profile");
@@ -971,7 +1424,7 @@ function renderParentSettings() {
       return el("div", { className: "parent-row" }, [
         el("span", {}, `${a.emoji} ${a.label}`),
         el("button", {
-          className: "mini-btn",
+          className: "mini-btn " + (on ? "toggle-on" : "toggle-off"),
           type: "button",
           "aria-pressed": String(on),
           onclick: () => {
@@ -1165,6 +1618,7 @@ function renderPicker() {
   $("picker-title").textContent = set.name;
   $("picker-sub").textContent = (set.nameTa ? `${set.nameTa} · ` : "") + `⭐ ${done} of ${set.items.length} traced`;
   $("number-controls").hidden = !isNumbers;
+  updatePickerReveal(set);
 
   const isLatinSet = set.script === "latin";
   const isLetterSet = set.id !== "numbers" && set.id !== "tamil-words";
@@ -1261,6 +1715,7 @@ function showTrace(set, index) {
 
   const item = currentItem();
   hideFeedback();
+  updateRevealStrip();
   $("btn-next").classList.remove("ready");
   $("trace-title").textContent = set.name;
   $("trace-pos").textContent = `${index + 1} of ${set.items.length}`;
@@ -1394,6 +1849,10 @@ function computeLayout(text, script, size) {
   const glyphWidth = m.width * k;
   const glyphLeft = size / 2 - glyphWidth / 2;
   const x = size / 2 + ((m.left - m.right) * k) / 2;
+  const isTamilWord = script === "tamil" && text.length > 1;
+  const y = isTamilWord
+    ? size / 2 + ((m.ascent - m.descent) * k) / 2
+    : base;
 
   // Mid line: the x-height for English, half-way for Tamil.
   const mid = script === "latin"
@@ -1402,7 +1861,11 @@ function computeLayout(text, script, size) {
 
   const brush = clamp(fontPx * LAYOUT.brushEm, size * LAYOUT.brushMin, size * LAYOUT.brushMax);
   const isCapOrDigit = /^[A-Z0-9]+$/.test(text);
-  return { font: fontString(script, fontPx), fontPx, x, y: base, glyphLeft, glyphWidth, top, mid, base, brush, size, isCapOrDigit };
+  const isShape = text.startsWith("shape:");
+  const isSquareShape = text === "shape:circle" || text === "shape:square" || text === "shape:triangle";
+  const sLeft = isShape ? size * 0.1 : glyphLeft;
+  const sWidth = isShape ? size * 0.8 : glyphWidth;
+  return { font: fontString(script, fontPx), fontPx, x, y, glyphLeft: sLeft, glyphWidth: sWidth, top, mid, base, brush, size, isCapOrDigit, isShape, isSquareShape };
 }
 
 /* ---------- Background: guides + faint character (+ "Show me" highlight) ---------- */
@@ -1428,7 +1891,7 @@ function renderBackground(highlight = null) {
     }
   }
 
-  // Guide lines: top, mid, baseline
+  // Guide lines: Tamil uses exactly 2 solid lines (top & bottom); English keeps 3 dashed lines.
   const line = (y, colour, width, dash) => {
     ctx.save();
     ctx.strokeStyle = colour;
@@ -1442,9 +1905,21 @@ function renderBackground(highlight = null) {
     ctx.restore();
   };
   const u = Math.max(1.5, size / 220);
-  line(L.top, COLOURS.guideTop, u * 1.4, [0.1, u * 6]);
-  line(L.mid, COLOURS.guideMid, u * 1.2, [u * 5, u * 5]);
-  line(L.base, COLOURS.guideBase, u * 2, [0.1, u * 4.5]);
+  if (state.set.script === "tamil") {
+    const m = measure(item.text, "tamil");
+    const k = L.fontPx / REF_PX;
+    const inkTop = L.y - m.ascent * k;
+    const inkBot = L.y + m.descent * k;
+    const linePad = Math.max(8, size * 0.04);
+    const taTop = Math.max(size * 0.08, inkTop - linePad);
+    const taBot = Math.min(size * 0.92, inkBot + linePad);
+    line(taTop, COLOURS.guideTop, u * 1.6, []);
+    line(taBot, COLOURS.guideBase, u * 1.6, []);
+  } else {
+    line(L.top, COLOURS.guideTop, u * 1.4, [0.1, u * 6]);
+    line(L.mid, COLOURS.guideMid, u * 1.2, [u * 5, u * 5]);
+    line(L.base, COLOURS.guideBase, u * 2, [0.1, u * 4.5]);
+  }
 
   // Faint character: whole string via fillText so Tamil shaping (conjuncts, vowel signs) is correct.
   ctx.save();
@@ -1479,16 +1954,16 @@ function renderBackground(highlight = null) {
   ctx.strokeText(item.text, L.x, L.y);
   ctx.restore();
 
-  // Green start dot for characters with STROKE_DATA.
+  // Green start dot for characters with STROKE_DATA (uses exact same mapStrokesToBoard as Show me).
   const sd = strokesFor(item.text);
   if (sd && sd.strokes.length > 0 && sd.strokes[0].length > 0) {
-    const startPt = mapLinePoint(sd.strokes[0][0], L);
+    const mappedStart = mapStrokesToBoard(sd, L).strokes[0][0];
     ctx.save();
     ctx.fillStyle = COLOURS.startDot;
     ctx.strokeStyle = COLOURS.board;
     ctx.lineWidth = Math.max(2, L.brush * 0.14);
     ctx.beginPath();
-    ctx.arc(startPt.x, startPt.y, L.brush * 0.45, 0, Math.PI * 2);
+    ctx.arc(mappedStart.x, mappedStart.y, L.brush * 0.44, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.restore();
@@ -1516,20 +1991,42 @@ function renderBackground(highlight = null) {
     };
 
     ctx.save();
-    for (const pts of completedStrokes) {
-      drawGuideStroke(pts, `rgba(${COLOURS.showMeRGB}, 0.28)`, L.brush * 0.55);
+    for (let i = 0; i < completedStrokes.length; i++) {
+      const pts = completedStrokes[i];
+      drawGuideStroke(pts, `rgba(${COLOURS.showMeRGB}, 0.34)`, L.brush * 0.56);
     }
     if (activePts && activePts.length > 0) {
-      drawGuideStroke(activePts, `rgba(${COLOURS.showMeRGB}, 0.65)`, L.brush * 0.65);
+      drawGuideStroke(activePts, `rgba(${COLOURS.showMeRGB}, 0.78)`, L.brush * 0.66);
+      // Numbered badge at the start of the active stroke
+      const sp = activePts[0];
+      const badgeR = Math.max(10, L.brush * 0.46);
+      ctx.fillStyle = COLOURS.board;
+      ctx.strokeStyle = `rgba(${COLOURS.showMeRGB}, 1)`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, badgeR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = `rgba(${COLOURS.showMeRGB}, 1)`;
+      ctx.font = `700 ${Math.round(badgeR * 1.15)}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(completedStrokes.length + 1), sp.x, sp.y + 0.5);
     }
     if (dot) {
+      // Soft halo ring around the moving dot so direction is easy to follow
+      ctx.fillStyle = `rgba(${COLOURS.showMeRGB}, 0.25)`;
+      ctx.beginPath();
+      ctx.arc(dot.x, dot.y, L.brush * 0.88, 0, Math.PI * 2);
+      ctx.fill();
+
       ctx.shadowColor = `rgba(${COLOURS.showMeRGB}, 0.85)`;
       ctx.shadowBlur = size * 0.03;
       ctx.fillStyle = `rgba(${COLOURS.showMeRGB}, 1)`;
       ctx.strokeStyle = COLOURS.board;
       ctx.lineWidth = Math.max(2, L.brush * 0.16);
       ctx.beginPath();
-      ctx.arc(dot.x, dot.y, L.brush * 0.55, 0, Math.PI * 2);
+      ctx.arc(dot.x, dot.y, L.brush * 0.54, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -1590,6 +2087,7 @@ function interpolateStep(step, u) {
 
 function playShowMe(item, layout, onFrame, isHidden) {
   stopShowMe();
+  stopCounting();
   Speech.speak(item.speak);
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const sd = strokesFor(item.text);
@@ -1737,7 +2235,22 @@ function pointFromEvent(e) {
   };
 }
 
+function isPalmTouch(e) {
+  const w = e.width || 0;
+  const h = e.height || 0;
+  if (e.pointerType === "pen") {
+    state.penActive = true;
+    return false;
+  }
+  if (e.pointerType === "touch") {
+    if (w > PALM_REJECTION.width) return true;
+    if (state.penActive && w * h > PALM_REJECTION.area) return true;
+  }
+  return false;
+}
+
 function onPointerDown(e) {
+  if (isPalmTouch(e)) return;
   if (state.activePointer !== null) return;        // one finger at a time (ignores palms / second fingers)
   if (e.pointerType === "mouse" && e.button !== 0) return;
   if (!state.layout) return;
@@ -1745,6 +2258,7 @@ function onPointerDown(e) {
   inkCanvas.setPointerCapture?.(e.pointerId);
   state.activePointer = e.pointerId;
   hideFeedback();
+  updateRevealStrip();
 
   const colour = COLOURS.strokes[state.colourIndex++ % COLOURS.strokes.length];
   const stroke = { colour, points: [pointFromEvent(e)] };
@@ -1767,6 +2281,7 @@ function onPointerMove(e) {
 }
 
 function onPointerUp(e) {
+  if (e.pointerType === "pen") state.penActive = false;
   if (e.pointerId !== state.activePointer) return;
   state.activePointer = null;
   renderInk(); // finish the tail of the stroke cleanly
@@ -2146,10 +2661,14 @@ function feedbackMessage(result) {
 
 function check() {
   stopShowMe();
+  stopCounting();
   const result = scoreTracing();
   const message = feedbackMessage(result);
 
-  if (!result.empty) saveStars(state.set, currentItem(), result.stars);
+  if (!result.empty) {
+    saveStars(state.set, currentItem(), result.stars);
+    updateRevealStrip(result.stars >= 1);
+  }
 
   $("fb-stars").replaceChildren(
     ...[1, 2, 3].map((i) => el("span", { className: "star" + (i <= result.stars ? " on" : "") }, "★"))
@@ -2318,6 +2837,648 @@ let missingBar = null;
 let miniBar = null;
 let originPickerHash = "#/";
 
+const revealSeen = new Map();
+
+function revealCountFor(starred, totalPieces, setSize) {
+  if (starred <= 0 || totalPieces <= 0 || setSize <= 0) return 0;
+  if (starred >= setSize) return totalPieces;
+  return Math.min(totalPieces - 1, Math.ceil((starred * totalPieces) / setSize));
+}
+
+function itemsForNextPiece(starred, totalPieces, setSize) {
+  const cur = revealCountFor(starred, totalPieces, setSize);
+  if (cur >= totalPieces) return 0;
+  for (let s = starred + 1; s <= setSize; s++) {
+    if (revealCountFor(s, totalPieces, setSize) > cur) return s - starred;
+  }
+  return Math.max(1, setSize - starred);
+}
+
+function updatePickerReveal(set) {
+  const btn = $("picker-reveal");
+  const svg = $("picker-reveal-svg");
+  const text = $("picker-reveal-text");
+  if (!btn || !svg || !text || !set) return;
+  const pic = REVEAL_PICTURES.find((p) => p.id === set.id);
+  if (!pic) { btn.hidden = true; return; }
+  const starred = set.items.filter((it) => starsOf(set, it) > 0).length;
+  const total = pic.regions.length;
+  const setSize = Math.max(1, set.items.length);
+  const revealed = revealCountFor(starred, total, setSize);
+  const left = itemsForNextPiece(starred, total, setSize);
+  renderRevealSvg(svg, pic, revealed);
+  text.textContent = revealed >= total
+    ? `${pic.emoji} All ${total} pieces! Sticker unlocked`
+    : `${pic.emoji} ${revealed} / ${total} pieces · ${left} more for next`;
+  btn.onclick = () => navigate("#/stickers");
+  btn.hidden = false;
+}
+
+function updateRevealStrip(fromCheck = false) {
+  const strip = $("reveal-strip");
+  const svg = $("reveal-svg");
+  const label = $("reveal-label");
+  const fbReveal = $("fb-reveal");
+  const fbSvg = $("fb-reveal-svg");
+  const fbLabel = $("fb-reveal-label");
+  if (!strip || !svg || !label || !state.set) return;
+  const pic = REVEAL_PICTURES.find((p) => p.id === state.set.id);
+  if (!pic) { strip.hidden = true; if (fbReveal) fbReveal.hidden = true; return; }
+  const starred = state.set.items.filter((it) => starsOf(state.set, it) > 0).length;
+  const total = pic.regions.length;
+  const setSize = Math.max(1, state.set.items.length);
+  const revealed = revealCountFor(starred, total, setSize);
+
+  const seenKey = `${ensureProfiles().activeId}:${state.set.id}`;
+  const hadSeen = revealSeen.has(seenKey);
+  const prevRevealed = hadSeen ? revealSeen.get(seenKey) : revealed;
+  const earnedNew = fromCheck && hadSeen && revealed > prevRevealed;
+  const animateIdx = earnedNew ? revealed - 1 : -1;
+  revealSeen.set(seenKey, revealed);
+
+  if (starred === setSize) {
+    const pData = activeProfileData();
+    pData.stickers = Array.isArray(pData.stickers) ? pData.stickers : [];
+    if (!pData.stickers.includes(state.set.id)) {
+      pData.stickers.push(state.set.id);
+      saveProfiles();
+    }
+  }
+  renderRevealSvg(svg, pic, revealed, animateIdx);
+  const msg = revealed >= total
+    ? `${pic.emoji} Sticker unlocked!`
+    : `${pic.emoji} ${revealed} / ${total} pieces`;
+  label.textContent = msg;
+  strip.hidden = false;
+
+  if (fbReveal && fbSvg && fbLabel) {
+    if (earnedNew) {
+      renderRevealSvg(fbSvg, pic, revealed, animateIdx);
+      fbLabel.textContent = revealed >= total
+        ? `${pic.emoji} Sticker unlocked!`
+        : `New piece! ${revealed} / ${total}`;
+      fbReveal.hidden = false;
+    } else {
+      fbReveal.hidden = true;
+    }
+  }
+}
+
+function renderRevealSvg(svg, pic, revealedCount, animateIdx = -1) {
+  svg.setAttribute("viewBox", pic.viewBox);
+  const NS = "http://www.w3.org/2000/svg";
+  const nodes = pic.regions.map((r, idx) => {
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", r.d);
+    path.setAttribute("fill", idx < revealedCount ? r.c : "#ece3cf");
+    path.setAttribute("stroke", "#3b2f5c");
+    path.setAttribute("stroke-width", "1.4");
+    if (idx === animateIdx) path.setAttribute("class", "piece-pop");
+    return path;
+  });
+  svg.replaceChildren(...nodes);
+}
+
+function openStickerModal(pic, revealed, unlocked) {
+  const modal = $("sticker-modal");
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "sticker-modal-svg");
+  renderRevealSvg(svg, pic, revealed);
+  $("sticker-modal-title").textContent = `${pic.emoji} ${pic.name}`;
+  $("sticker-modal-body").replaceChildren(
+    svg,
+    el("span", { className: "sticker-badge" }, unlocked ? "🏅 Unlocked!" : `${revealed} / ${pic.regions.length} pieces`)
+  );
+  $("sticker-modal-go").onclick = () => { modal.hidden = true; navigate(`#/set/${pic.id}`); };
+  modal.hidden = false;
+}
+
+function showStickers() {
+  Speech.stop();
+  const pData = activeProfileData();
+  const unlockedIds = new Set(Array.isArray(pData.stickers) ? pData.stickers : []);
+  const grid = $("stickers-grid");
+  let unlockedCount = 0;
+  const cards = REVEAL_PICTURES.map((pic) => {
+    const set = CONTENT_SETS.find((s) => s.id === pic.id);
+    const setSize = set ? set.items.length : 1;
+    const starred = set ? set.items.filter((it) => starsOf(set, it) > 0).length : 0;
+    const isComplete = set && starred >= setSize;
+    if (isComplete) unlockedIds.add(pic.id);
+    const unlocked = unlockedIds.has(pic.id);
+    if (unlocked) unlockedCount++;
+    const revealed = unlocked ? pic.regions.length : revealCountFor(starred, pic.regions.length, setSize);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "sticker-svg");
+    renderRevealSvg(svg, pic, revealed);
+    return el("button", {
+      className: "sticker-card" + (unlocked ? " unlocked" : ""),
+      type: "button",
+      onclick: () => openStickerModal(pic, revealed, unlocked),
+    }, [
+      svg,
+      el("span", { className: "sticker-name" }, `${pic.emoji} ${pic.name}`),
+      el("span", { className: "sticker-badge" }, unlocked ? "🏅 Unlocked!" : `${revealed} / ${pic.regions.length} pieces`),
+    ]);
+  });
+  pData.stickers = [...unlockedIds];
+  saveProfiles();
+  $("stickers-sub").textContent = `${unlockedCount} of ${REVEAL_PICTURES.length} stickers unlocked`;
+  grid.replaceChildren(...cards);
+  showScreen("stickers");
+}
+
+/* =====================================================================
+ * 9. ACTIVITIES — Patterns and shapes (Tasks 27 & 28)
+ * ===================================================================== */
+
+const patternsState = { tab: "patterns", current: null, locked: false };
+
+function showPatterns(tab = patternsState.tab) {
+  Speech.stop();
+  patternsState.tab = tab;
+  const isPat = tab === "patterns";
+  $("patterns-tab-pat").setAttribute("aria-pressed", String(isPat));
+  $("patterns-tab-pat").setAttribute("aria-selected", String(isPat));
+  $("patterns-tab-shp").setAttribute("aria-pressed", String(!isPat));
+  $("patterns-tab-shp").setAttribute("aria-selected", String(!isPat));
+  $("patterns-panel").hidden = !isPat;
+  $("shapes-panel").hidden = isPat;
+
+  const pData = activeProfileData().activities;
+  const patInfo = pData.patterns || { stars: 0, solved: 0, level: 0 };
+  $("patterns-sub").textContent = isPat
+    ? `Level ${(patInfo.level || 0) + 1} · ⭐ ${patInfo.stars || 0}`
+    : "Tap a shape to trace it";
+
+  showScreen("patterns");
+  if (isPat) renderPatternRound();
+  else renderShapesGrid();
+}
+
+function renderPatternRound() {
+  const act = activeProfileData().activities;
+  const patInfo = act.patterns || (act.patterns = { stars: 0, solved: 0, level: 0 });
+  const maxLvl = Math.min(2, patInfo.level || 0);
+  const pool = PATTERN_DEFS.filter((p) => p.level <= maxLvl);
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  patternsState.current = pick;
+  patternsState.locked = false;
+
+  $("pattern-msg").textContent = "What comes next?";
+  $("pattern-seq").replaceChildren(
+    ...pick.seq.map((tok) => el("span", { className: "pattern-tok" }, tok)),
+    el("span", { className: "pattern-tok blank" }, "?")
+  );
+
+  const choices = [pick.answer, ...pick.distractors].sort(() => Math.random() - 0.5);
+  $("pattern-choices").replaceChildren(
+    ...choices.map((ch) =>
+      el("button", {
+        className: "pattern-choice",
+        type: "button",
+        onclick: (e) => {
+          if (patternsState.locked) return;
+          const btn = e.currentTarget;
+          if (ch === pick.answer) {
+            patternsState.locked = true;
+            btn.classList.add("good");
+            patInfo.stars = (patInfo.stars || 0) + 1;
+            patInfo.solved = (patInfo.solved || 0) + 1;
+            patInfo.level = Math.min(2, Math.floor(patInfo.solved / 3));
+            saveProfiles();
+            $("pattern-msg").textContent = "⭐ Great job!";
+            $("patterns-sub").textContent = `Level ${(patInfo.level || 0) + 1} · ⭐ ${patInfo.stars}`;
+            if (settings.sound) Speech.speak([{ text: "Great job!", lang: "english" }]);
+            setTimeout(() => { if (!screens.patterns.hidden && patternsState.tab === "patterns") renderPatternRound(); }, 850);
+          } else {
+            btn.classList.remove("wrong");
+            void btn.offsetWidth;
+            btn.classList.add("wrong");
+            $("pattern-msg").textContent = "Good try! Look closely and try again.";
+          }
+        },
+      }, ch)
+    )
+  );
+}
+
+function renderShapesGrid() {
+  $("shapes-panel").replaceChildren(
+    ...PREWRITING_SHAPES.map((s, idx) =>
+      el("button", {
+        className: "set-btn",
+        type: "button",
+        style: `--c:${s.colour}`,
+        onclick: () => {
+          originPickerHash = "#/patterns";
+          patternsState.tab = "shapes";
+          navigate(`#/write/shapes/${idx}`);
+        },
+      }, [
+        el("span", { className: "glyphs" }, s.emoji),
+        el("span", { className: "name" }, s.label),
+      ])
+    )
+  );
+}
+
+/* =====================================================================
+ * 9. ACTIVITIES — Count and write (Task 26)
+ * ===================================================================== */
+
+const countState = { n: 1, lastN: 0, emoji: "🍎", timer: 0, idx: 0 };
+
+function stopCounting() {
+  countState.running = false;
+  if (countState.timer) {
+    clearTimeout(countState.timer);
+    countState.timer = 0;
+  }
+  document.querySelectorAll("#count-grid .count-item.counting").forEach((n) => n.classList.remove("counting"));
+  Speech.stop();
+}
+
+function showCount() {
+  stopCounting();
+  let nextN;
+  do {
+    nextN = 1 + Math.floor(Math.random() * 20);
+  } while (nextN === countState.lastN);
+  countState.n = nextN;
+  countState.lastN = nextN;
+  countState.emoji = COUNTING_EMOJI[Math.floor(Math.random() * COUNTING_EMOJI.length)];
+  const pData = activeProfileData().activities;
+  const totalStars = pData.count?.stars || 0;
+  $("count-sub").textContent = `How many? · ⭐ ${totalStars}`;
+  $("count-msg").textContent = "Tap Count with me, then write the number!";
+  $("count-grid").replaceChildren(
+    ...Array.from({ length: countState.n }, (_, i) =>
+      el("span", { className: "count-item", role: "listitem", "data-idx": String(i) }, countState.emoji)
+    )
+  );
+  showScreen("count");
+}
+
+function startCountingAloud() {
+  if (countState.timer || countState.running) return; // ignore repeated taps while running
+  const items = Array.from(document.querySelectorAll("#count-grid .count-item"));
+  if (!items.length) return;
+  countState.idx = 0;
+  countState.running = true;
+
+  const finish = () => {
+    countState.running = false;
+    countState.timer = 0;
+    items.forEach((n) => n.classList.remove("counting"));
+    if (!screens.count.hidden) {
+      $("count-msg").textContent = `There are ${items.length}! Now write the number.`;
+    }
+  };
+
+  const step = () => {
+    if (!countState.running || screens.count.hidden || countState.idx >= items.length) {
+      finish();
+      return;
+    }
+    items.forEach((n) => n.classList.remove("counting"));
+    items[countState.idx].classList.add("counting");
+    const num = countState.idx + 1;
+    const word = numberToWords(num);
+    $("count-msg").textContent = `${num} — ${word}`;
+    countState.idx++;
+
+    const advance = () => {
+      if (!countState.running || screens.count.hidden) return;
+      if (countState.timer) { clearTimeout(countState.timer); countState.timer = 0; }
+      countState.timer = setTimeout(step, 180);
+    };
+
+    if (settings.sound && Speech.supported && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+      const utt = new SpeechSynthesisUtterance(word);
+      const voice = Speech.voiceFor ? Speech.voiceFor("english") : null;
+      if (voice) utt.voice = voice;
+      utt.lang = voice?.lang || "en-US";
+      utt.rate = SPEECH.rate;
+      utt.pitch = SPEECH.pitch;
+      utt.onend = advance;
+      utt.onerror = advance;
+      // Safety fallback in case a browser never fires onend
+      countState.timer = setTimeout(step, 2200);
+      window.speechSynthesis.speak(utt);
+    } else {
+      countState.timer = setTimeout(step, 680);
+    }
+  };
+  step();
+}
+
+function openCountBoard() {
+  stopCounting();
+  const n = countState.n;
+  openMiniBoardConfig({
+    expected: String(n),
+    prompt: "How many did you count?",
+    failMessage: "Good try! Count again and write the number.",
+    speakPrompt: [{ text: "Write how many you counted!", lang: "english" }],
+    onPass: (stars) => {
+      const act = activeProfileData().activities;
+      act.count = { stars: (act.count?.stars || 0) + stars };
+      saveProfiles();
+    },
+    onContinue: () => {
+      $("mini-overlay").hidden = true;
+      showCount();
+    },
+  });
+}
+
+/* =====================================================================
+ * 9. ACTIVITIES — Sound and word match (Tasks 22 & 23)
+ * ===================================================================== */
+
+/** Return the first whole grapheme of a string without splitting Tamil conjuncts/vowel signs. */
+function firstGrapheme(word) {
+  if (!word) return "";
+  if (typeof Intl !== "undefined" && Intl.Segmenter) {
+    const seg = new Intl.Segmenter("ta", { granularity: "grapheme" });
+    const first = seg.segment(word)[Symbol.iterator]().next();
+    return first.done ? "" : first.value.segment;
+  }
+  // Fallback: base char plus any trailing Tamil combining vowel signs / pulli.
+  const m = word.match(/^\P{M}\p{M}*/u);
+  return m ? m[0] : Array.from(word)[0];
+}
+
+const MATCH_ROUNDS = 8;
+const matchState = { lang: "en", round: 0, stars: 0, current: null, locked: false };
+
+function pickMatchRound(lang) {
+  if (lang === "ta") {
+    const entry = TAMIL_WORDS[Math.floor(Math.random() * TAMIL_WORDS.length)];
+    const answer = firstGrapheme(entry.word);
+    const pool = [...new Set(TAMIL_VOWELS.map((v) => v.char).concat(TAMIL_WORDS.map((w) => firstGrapheme(w.word))))]
+      .filter((g) => g && g !== answer);
+    const distractors = [];
+    while (distractors.length < 2 && pool.length) {
+      const idx = Math.floor(Math.random() * pool.length);
+      distractors.push(pool.splice(idx, 1)[0]);
+    }
+    const choices = [answer, ...distractors].sort(() => Math.random() - 0.5);
+    const hasTamilVoice = !!(Speech.voiceFor && Speech.voiceFor("tamil"));
+    return {
+      lang: "ta",
+      answer,
+      choices,
+      hasTamilVoice,
+      visual: `${entry.emoji} ${entry.meaning}`,
+      speak: hasTamilVoice
+        ? [{ text: answer, lang: "tamil" }, { text: entry.word, lang: "tamil" }]
+        : [{ text: entry.meaning, lang: "english" }],
+    };
+  }
+
+  const letters = Object.keys(LETTER_WORDS);
+  const answer = letters[Math.floor(Math.random() * letters.length)];
+  const [word, emoji] = LETTER_WORDS[answer];
+  const pool = letters.filter((l) => l !== answer);
+  const distractors = [];
+  while (distractors.length < 2 && pool.length) {
+    const idx = Math.floor(Math.random() * pool.length);
+    distractors.push(pool.splice(idx, 1)[0]);
+  }
+  const choices = [answer, ...distractors].sort(() => Math.random() - 0.5);
+  return {
+    lang: "en",
+    answer,
+    choices,
+    visual: `${emoji} ${word}`,
+    speak: [{ text: `${answer} for ${word}`, lang: "english" }],
+  };
+}
+
+function showMatch(lang = matchState.lang) {
+  Speech.stop();
+  matchState.lang = lang;
+  matchState.round = 0;
+  matchState.stars = 0;
+  matchState.locked = false;
+  $("match-mode-en").setAttribute("aria-pressed", String(lang === "en"));
+  $("match-mode-ta").setAttribute("aria-pressed", String(lang === "ta"));
+  $("match-done").hidden = true;
+  $("match-msg").textContent = "";
+  showScreen("match");
+  nextMatchRound();
+}
+
+function nextMatchRound() {
+  if (matchState.round >= MATCH_ROUNDS) {
+    const act = activeProfileData().activities;
+    act.match = {
+      rounds: (act.match?.rounds || 0) + MATCH_ROUNDS,
+      stars: (act.match?.stars || 0) + matchState.stars,
+    };
+    saveProfiles();
+    $("match-sub").textContent = "Game complete!";
+    $("match-prompt").textContent = `⭐ ${matchState.stars} / ${MATCH_ROUNDS} stars!`;
+    $("match-tiles").replaceChildren();
+    $("match-msg").textContent = "Wonderful listening!";
+    $("match-done").hidden = false;
+    Speech.speak([{ text: `Wonderful! You got ${matchState.stars} stars!`, lang: "english" }]);
+    return;
+  }
+
+  matchState.locked = false;
+  matchState.current = pickMatchRound(matchState.lang);
+  const cur = matchState.current;
+  $("match-sub").textContent = `Round ${matchState.round + 1} of ${MATCH_ROUNDS} · ⭐ ${matchState.stars}`;
+  const showVisual = !settings.sound || (cur.lang === "ta" && !cur.hasTamilVoice);
+  $("match-prompt").textContent = showVisual ? cur.visual : "🔊 Listen and tap!";
+  $("match-msg").textContent = (cur.lang === "ta" && !cur.hasTamilVoice)
+    ? "No Tamil voice on this device — use the picture hint"
+    : "";
+
+  $("match-tiles").replaceChildren(
+    ...cur.choices.map((ch) =>
+      el("button", {
+        className: "match-tile" + (cur.lang === "ta" ? " ta" : ""),
+        type: "button",
+        onclick: (e) => {
+          if (matchState.locked) return;
+          const btn = e.currentTarget;
+          if (ch === cur.answer) {
+            matchState.locked = true;
+            matchState.stars++;
+            matchState.round++;
+            btn.classList.add("good");
+            $("match-prompt").textContent = `${cur.visual} — ${cur.answer}!`;
+            $("match-msg").textContent = "⭐ Great job!";
+            Speech.speak([{ text: "Great job!", lang: "english" }]);
+            setTimeout(() => { if (!screens.match.hidden) nextMatchRound(); }, 950);
+          } else {
+            btn.classList.remove("wrong");
+            void btn.offsetWidth;
+            btn.classList.add("wrong");
+            $("match-msg").textContent = "Good try! Listen again and pick another.";
+            Speech.speak(cur.speak);
+          }
+        },
+      }, ch)
+    )
+  );
+  if (settings.sound) Speech.speak(cur.speak);
+}
+
+/* =====================================================================
+ * 9. ACTIVITIES — Colour by number (Tasks 20 & 21)
+ * ===================================================================== */
+
+const colourState = { picture: null, fills: [], done: false };
+
+function paletteColour(n) {
+  const entry = COLOUR_PALETTE.find((p) => p.n === n);
+  return entry ? entry.colour : "#FFFFFF";
+}
+
+function showColourPicker() {
+  Speech.stop();
+  colourState.picture = null;
+  colourState.fills = [];
+  colourState.done = false;
+  $("colour-title").textContent = "Colour by number";
+  $("colour-sub").textContent = "Pick a picture to colour";
+  $("colour-picker").hidden = false;
+  $("colour-play").hidden = true;
+  const picker = $("colour-picker");
+  picker.className = "colour-picker";
+  const groups = [
+    ["Easy", "Easy (2–3 colours)"],
+    ["Medium", "Medium (4 colours)"],
+    ["Harder", "Harder (5 colours)"],
+  ];
+  const nodes = [];
+  for (const [lvl, heading] of groups) {
+    const pics = COLOUR_PICTURES.filter((p) => p.level === lvl);
+    if (!pics.length) continue;
+    nodes.push(el("h3", { className: "colour-group-title" }, heading));
+    nodes.push(
+      el("div", { className: "set-grid colour-group-grid" },
+        pics.map((pic) =>
+          el("button", {
+            className: "set-btn",
+            type: "button",
+            style: `--c:${pic.colour}`,
+            onclick: () => openColourPicture(pic),
+          }, [
+            el("span", { className: "glyphs" }, pic.emoji),
+            el("span", { className: "name" }, pic.name),
+          ])
+        )
+      )
+    );
+  }
+  picker.replaceChildren(...nodes);
+  showScreen("colour");
+}
+
+function openColourPicture(pic) {
+  colourState.picture = pic;
+  colourState.fills = pic.regions.map(() => 0);
+  colourState.done = false;
+  $("colour-title").textContent = `${pic.emoji} ${pic.name}`;
+  $("colour-sub").textContent = "Tap a number shape to colour it!";
+  $("colour-picker").hidden = true;
+  $("colour-play").hidden = false;
+  $("colour-done-actions").hidden = true;
+  $("colour-msg").textContent = "";
+  renderColourLegend();
+  renderColourSvg();
+  Speech.speak([{ text: `Tap a number to colour the ${pic.name}!`, lang: "english" }]);
+}
+
+function renderColourLegend() {
+  const pic = colourState.picture;
+  if (!pic) return;
+  const used = [...new Set(pic.regions.map((r) => r.n))].sort((a, b) => a - b);
+  $("colour-legend").replaceChildren(
+    ...used.map((n) => {
+      const entry = COLOUR_PALETTE.find((p) => p.n === n);
+      return el("div", { className: "colour-swatch", "aria-label": `${n} ${entry?.name || ""}` }, [
+        el("span", { className: "colour-dot", style: `background:${entry?.colour || "#fff"}` }),
+        el("span", {}, String(n)),
+      ]);
+    })
+  );
+}
+
+function colourSparkle() {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const wrap = $("colour-canvas-wrap");
+  if (!wrap) return;
+  const w = wrap.clientWidth || 300;
+  for (let i = 0; i < 12; i++) {
+    const angle = (Math.PI * 2 * i) / 12 + Math.random() * 0.4;
+    const dist = w * (0.22 + Math.random() * 0.18);
+    const s = el("span", { className: "sparkle", "aria-hidden": "true" }, ["⭐", "✨", "🌟"][i % 3]);
+    s.style.left = `${w / 2 - 11}px`;
+    s.style.top = `${w / 2 - 11}px`;
+    s.style.setProperty("--dx", `${Math.cos(angle) * dist}px`);
+    s.style.setProperty("--dy", `${Math.sin(angle) * dist}px`);
+    s.addEventListener("animationend", () => s.remove());
+    wrap.append(s);
+  }
+}
+
+function renderColourSvg() {
+  const pic = colourState.picture;
+  const svg = $("colour-svg");
+  if (!pic || !svg) return;
+  svg.setAttribute("viewBox", pic.viewBox);
+  const NS = "http://www.w3.org/2000/svg";
+  const nodes = [];
+  pic.regions.forEach((r, idx) => {
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", r.d);
+    path.setAttribute("class", "colour-region");
+    const filled = colourState.fills[idx];
+    path.setAttribute("fill", filled ? paletteColour(filled) : "#FFFFFF");
+    path.addEventListener("click", () => {
+      colourState.fills[idx] = colourState.fills[idx] === r.n ? 0 : r.n;
+      renderColourSvg();
+      checkColourComplete();
+    });
+    nodes.push(path);
+
+    if (!filled) {
+      const txt = document.createElementNS(NS, "text");
+      txt.setAttribute("x", String(r.lx));
+      txt.setAttribute("y", String(r.ly));
+      txt.setAttribute("class", "colour-num");
+      txt.textContent = String(r.n);
+      nodes.push(txt);
+    }
+  });
+  svg.replaceChildren(...nodes);
+}
+
+function checkColourComplete() {
+  const pic = colourState.picture;
+  if (!pic) return;
+  const allMatch = pic.regions.every((r, idx) => colourState.fills[idx] === r.n);
+  if (allMatch) {
+    colourState.done = true;
+    $("colour-msg").textContent = "⭐ Wonderful! You coloured the whole picture!";
+    $("colour-done-actions").hidden = false;
+    colourSparkle();
+    Speech.speak([{ text: `Wonderful! You coloured the ${pic.name}!`, lang: "english" }]);
+  } else {
+    colourState.done = false;
+    $("colour-msg").textContent = "";
+    $("colour-done-actions").hidden = true;
+  }
+}
+
 /* =====================================================================
  * 9. ACTIVITIES — Missing numbers (caterpillar)
  * ===================================================================== */
@@ -2335,14 +3496,21 @@ function generateMissingPuzzle(levelId) {
   const startIdx = Math.floor(Math.random() * (maxStart + 1));
   const values = all.slice(startIdx, startIdx + winLen);
 
-  // Choose 2–3 blanks, never the first position (index 0)
+  // Choose 2–3 blanks, never the first position (index 0).
+  // For skip-counting (step > 1), never place two blanks next to each other.
   const candidates = [];
   for (let i = 1; i < values.length; i++) candidates.push(i);
   for (let i = candidates.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
   }
-  const blankAt = candidates.slice(0, Math.min(lvl.blanks, candidates.length)).sort((a, b) => a - b);
+  const blankAt = [];
+  for (const idx of candidates) {
+    if (blankAt.length >= lvl.blanks) break;
+    if (lvl.step > 1 && blankAt.some((b) => Math.abs(b - idx) <= 1)) continue;
+    blankAt.push(idx);
+  }
+  blankAt.sort((a, b) => a - b);
   return { levelId: lvl.id, values, blankAt, filledIn: {}, solved: false };
 }
 
@@ -2399,16 +3567,30 @@ function renderMissing() {
   );
 }
 
-const miniState = { blankIdx: -1, expected: "", size: 280, strokes: [], activePointer: null, colourIndex: 0 };
+const miniState = { blankIdx: -1, expected: "", size: 280, strokes: [], activePointer: null, colourIndex: 0, failMessage: "", onPass: null, onContinue: null };
 
 function openMiniBoard(blankIdx) {
   const prev = missingPuzzle.values[blankIdx - 1];
   miniState.blankIdx = blankIdx;
-  miniState.expected = String(missingPuzzle.values[blankIdx]);
+  openMiniBoardConfig({
+    expected: String(missingPuzzle.values[blankIdx]),
+    prompt: `After ${prev}, what comes next?`,
+    failMessage: "Try writing the number that comes next!",
+    speakPrompt: [{ text: `What comes after ${prev}?`, lang: "english" }],
+    onPass: () => { missingPuzzle.filledIn[miniState.blankIdx] = miniState.expected; },
+    onContinue: () => { $("mini-overlay").hidden = true; renderMissing(); },
+  });
+}
+
+function openMiniBoardConfig({ expected, prompt, failMessage, speakPrompt, onPass, onContinue }) {
+  miniState.expected = expected;
+  miniState.failMessage = failMessage || "Good try! Trace the number again.";
+  miniState.onPass = onPass || null;
+  miniState.onContinue = onContinue || (() => { $("mini-overlay").hidden = true; });
   miniState.strokes = [];
   miniState.activePointer = null;
   miniState.colourIndex = 0;
-  $("mini-prompt").textContent = `After ${prev}, what comes next?`;
+  $("mini-prompt").textContent = prompt;
   hideBoardFeedback($("mini-board"));
   $("mini-overlay").hidden = false;
 
@@ -2422,7 +3604,7 @@ function openMiniBoard(blankIdx) {
   renderMiniBg();
   renderMiniInk();
   miniBar?.refreshBar({ hasInk: false, atStart: true, atEnd: true });
-  Speech.speak([{ text: `What comes after ${prev}?`, lang: "english" }]);
+  if (speakPrompt) Speech.speak(speakPrompt);
 }
 
 function renderMiniBg(highlight = null) {
@@ -2467,24 +3649,28 @@ function checkMini() {
   const layout = computeLayout(miniState.expected, "latin", S);
   const glyph = ScoringCore.maskGlyph(miniState.expected, layout);
   const allowed = ScoringCore.maskAllowed(miniState.expected, layout);
-  const inkThin = ScoringCore.maskStrokes(miniState.strokes, S, layout.brush);
-  const inkWide = ScoringCore.maskStrokes(miniState.strokes, S, layout.brush * SCORING.coverageBrushScale);
+  // Slightly more forgiving brush for freehand (no faint guide) writing on the mini-board
+  const inkThin = ScoringCore.maskStrokes(miniState.strokes, S, layout.brush * 0.9);
+  const inkWide = ScoringCore.maskStrokes(miniState.strokes, S, layout.brush * SCORING.coverageBrushScale * 1.45);
   const res = ScoringCore.compare(inkThin, inkWide, glyph, allowed);
-  const stars = res.empty ? 0 : ScoringCore.starsFor(res.coverage, res.overshoot);
+  const stars = res.empty ? 0 : ScoringCore.starsFor(res.coverage, Math.max(0, res.overshoot - 0.12));
 
   if (stars >= 1) {
-    missingPuzzle.filledIn[miniState.blankIdx] = miniState.expected;
+    miniState.onPass?.(stars);
     showBoardFeedback(boardEl, {
       stars,
       message: formatCheckCaption(stars),
       nextLabel: "Continue ➜",
       onRetry: () => { miniState.strokes = []; renderMiniInk(); miniBar?.refreshBar({ hasInk: false, atStart: true, atEnd: true }); },
-      onNext: () => { $("mini-overlay").hidden = true; renderMissing(); },
+      onNext: () => miniState.onContinue?.(),
     });
   } else {
+    boardEl.classList.remove("wrong-shake");
+    void boardEl.offsetWidth;
+    boardEl.classList.add("wrong-shake");
     showBoardFeedback(boardEl, {
       stars: 0,
-      message: "Try writing the number that comes next!",
+      message: miniState.failMessage,
       onRetry: () => { miniState.strokes = []; renderMiniInk(); miniBar?.refreshBar({ hasInk: false, atStart: true, atEnd: true }); },
     });
   }
@@ -2529,7 +3715,10 @@ function fitRowBoard() {
   if (screens.row.hidden || !rowState.set) return;
   const stage = $("row-stage");
   const w = Math.max(280, Math.floor(stage.clientWidth));
-  const h = clamp(Math.round(w * 0.34), 140, 260);
+  const isTamil = rowState.set.script === "tamil";
+  const h = isTamil
+    ? clamp(Math.round(w * 0.42), 180, 380)
+    : clamp(Math.round(w * 0.34), 140, 260);
   rowState.width = w;
   rowState.height = h;
   const board = $("row-board");
@@ -2585,6 +3774,7 @@ function renderRowInk() {
 }
 
 function onRowPointerDown(e) {
+  if (isPalmTouch(e)) return;
   if (rowState.activePointer !== null || !rowState.set) return;
   if (e.pointerType === "mouse" && e.button !== 0) return;
   const canvas = $("row-ink");
@@ -2754,18 +3944,36 @@ function renderRow(highlight = null) {
   }
   ctx.restore();
 
-  // Ruled lines across the 5 copies
+  // Ruled lines across the 5 copies: Tamil gets exactly 2 solid lines (top & bottom); English keeps 4 lines.
   const cL = computeLayout(item.text, set.script, copySize);
   const yOff = (h - copySize) / 2;
-  renderLines(ctx, {
-    left: guideW + 4,
-    right: w - 6,
-    top: yOff + cL.top,
-    mid: yOff + cL.mid,
-    base: yOff + cL.base,
-    bottom: yOff + cL.base + copySize * LAYOUT.descenderGap,
-    width: Math.max(1.2, copySize / 65),
-  });
+  if (set.script === "tamil") {
+    const m = measure(item.text, "tamil");
+    const k = cL.fontPx / REF_PX;
+    const inkTop = yOff + cL.y - m.ascent * k;
+    const inkBot = yOff + cL.y + m.descent * k;
+    const linePad = Math.max(4, copySize * 0.05);
+    const taTop = Math.max(4, inkTop - linePad);
+    const taBot = Math.min(h - 4, inkBot + linePad);
+    ctx.save();
+    ctx.lineWidth = Math.max(1.5, copySize / 60);
+    ctx.setLineDash([]);
+    ctx.strokeStyle = COLOURS.guideTop;
+    ctx.beginPath(); ctx.moveTo(guideW + 4, taTop); ctx.lineTo(w - 6, taTop); ctx.stroke();
+    ctx.strokeStyle = COLOURS.guideBase;
+    ctx.beginPath(); ctx.moveTo(guideW + 4, taBot); ctx.lineTo(w - 6, taBot); ctx.stroke();
+    ctx.restore();
+  } else {
+    renderLines(ctx, {
+      left: guideW + 4,
+      right: w - 6,
+      top: yOff + cL.top,
+      mid: yOff + cL.mid,
+      base: yOff + cL.base,
+      bottom: yOff + cL.base + copySize * LAYOUT.descenderGap,
+      width: Math.max(1.2, copySize / 65),
+    });
+  }
 
   // 5 copies: clearly visible fading dotted guides from STROKE_DATA (fallback to outline), 5th copy blank
   const alphas = [0.9, 0.7, 0.5, 0.3, 0];
@@ -2819,10 +4027,10 @@ function showWrite(set, index) {
   writeState.activePointer = null;
   writeState.colourIndex = 0;
   const item = set.items[index];
-  $("write-title").textContent = item.text;
+  $("write-title").textContent = set.isShapes ? item.label : item.text;
   $("write-pos").textContent = `${set.name} · ${index + 1} of ${set.items.length} · Stage ${writeState.stage} of 3`;
   refreshWriteBar();
-  $("write-feedback").textContent = item.caption ? item.caption.join("") : "";
+  $("write-feedback").textContent = set.isShapes ? "" : (item.caption ? item.caption.join("") : "");
   showScreen("write");
   fitWriteBoard();
   Speech.speak(item.speak);
@@ -2959,6 +4167,7 @@ function renderWriteInk() {
 }
 
 function onWritePointerDown(e) {
+  if (isPalmTouch(e)) return;
   if (writeState.activePointer !== null || !writeState.set) return;
   if (e.pointerType === "mouse" && e.button !== 0) return;
   const canvas = $("write-ink");
@@ -3011,7 +4220,7 @@ function checkWrite() {
     const S = SCORING.maskSize;
     const layout = computeLayout(item.text, writeState.set.script, S);
     const sd = strokesFor(item.text);
-    const tol = layout.brush * STROKE_TOLERANCE;
+    const tol = writeState.set.isShapes ? layout.brush * 1.4 : layout.brush * STROKE_TOLERANCE;
 
     let res;
     if (sd) {
@@ -3039,7 +4248,7 @@ function checkWrite() {
 
     const stars = res.stars || 0;
     if (stars >= 1) {
-      saveStars(item.ownerSet || writeState.set, item, stars);
+      if (!writeState.set.isShapes) saveStars(item.ownerSet || writeState.set, item, stars);
       const hasMoreStages = !res.hint && writeState.stage < 3;
       const msg = res.hint
         ? formatCheckCaption(1, res.hint)
@@ -3088,6 +4297,7 @@ function checkWrite() {
 function undo() {
   state.strokes.pop();
   hideFeedback();
+  updateRevealStrip();
   renderInk();
 }
 
@@ -3095,6 +4305,7 @@ function startOver() {
   state.strokes = [];
   state.colourIndex = 0;
   hideFeedback();
+  updateRevealStrip();
   $("btn-next").classList.remove("ready");
   renderInk();
 }
@@ -3106,23 +4317,36 @@ function wireEvents() {
   );
   $("btn-profile")?.addEventListener("click", () => navigate("#/profiles"));
   $("btn-parent")?.addEventListener("click", () => navigate("#/parent"));
+  $("parent-open-review")?.addEventListener("click", () => navigate("#/review"));
+  $("parent-open-author")?.addEventListener("click", () => navigate("#/author"));
   $("btn-sound").addEventListener("click", () => {
     settings.sound = !settings.sound;
     saveSettings();
-    if (!settings.sound) Speech.stop();
+    if (!settings.sound) { Speech.stop(); stopCounting(); }
     const actGrid = $("activity-grid");
   if (actGrid) {
     actGrid.replaceChildren(
-      ...ACTIVITIES.filter((a) => isActivityEnabled(a.id)).map((a) =>
-        el("button", {
+      ...ACTIVITIES.filter((a) => isActivityEnabled(a.id)).map((a) => {
+        if (a.id === "missing") {
+          return el("button", {
+            className: "set-btn",
+            type: "button",
+            style: "--c:#22B573",
+            onclick: () => navigate(a.route),
+          }, [
+            el("span", { className: "glyphs" }, "1 ? 3"),
+            el("span", { className: "name", style: "word-break:keep-all;overflow-wrap:normal;" }, a.label),
+          ]);
+        }
+        return el("button", {
           className: "activity-btn",
           type: "button",
           onclick: () => navigate(a.route),
         }, [
           el("span", { className: "a-emoji" }, a.emoji),
           el("span", {}, a.label),
-        ])
-      )
+        ]);
+      })
     );
   }
 
@@ -3243,6 +4467,45 @@ function wireEvents() {
       renderMissing();
     },
   }, "missing");
+  $("patterns-back")?.addEventListener("click", () => goTo("#/"));
+  $("patterns-tab-pat")?.addEventListener("click", () => showPatterns("patterns"));
+  $("patterns-tab-shp")?.addEventListener("click", () => showPatterns("shapes"));
+  $("patterns-speak")?.addEventListener("click", () => {
+    if (settings.sound) Speech.speak([{ text: patternsState.tab === "patterns" ? "What comes next?" : "Pick a shape to trace!", lang: "english" }]);
+  });
+
+  $("count-back")?.addEventListener("click", () => { stopCounting(); goTo("#/"); });
+  $("count-speak")?.addEventListener("click", startCountingAloud);
+  $("count-aloud")?.addEventListener("click", startCountingAloud);
+  $("count-write")?.addEventListener("click", openCountBoard);
+
+  $("stickers-back")?.addEventListener("click", () => goTo("#/"));
+  $("sticker-modal-close")?.addEventListener("click", () => { $("sticker-modal").hidden = true; });
+  $("stickers-speak")?.addEventListener("click", () => {
+    Speech.speak([{ text: "Earn stars to unlock all your stickers!", lang: "english" }]);
+  });
+
+  $("match-back")?.addEventListener("click", () => goTo("#/"));
+  $("match-speak")?.addEventListener("click", () => {
+    if (matchState.current) Speech.speak(matchState.current.speak);
+  });
+  $("match-mode-en")?.addEventListener("click", () => showMatch("en"));
+  $("match-mode-ta")?.addEventListener("click", () => showMatch("ta"));
+  $("match-again")?.addEventListener("click", () => showMatch(matchState.lang));
+
+  $("colour-back")?.addEventListener("click", () => {
+    if (colourState.picture) showColourPicker();
+    else goTo("#/");
+  });
+  $("colour-speak")?.addEventListener("click", () => {
+    const pic = colourState.picture;
+    Speech.speak([{ text: pic ? `Tap a number to colour the ${pic.name}!` : "Pick a picture to colour!", lang: "english" }]);
+  });
+  $("colour-again")?.addEventListener("click", () => {
+    if (colourState.picture) openColourPicture(colourState.picture);
+  });
+  $("colour-new")?.addEventListener("click", showColourPicker);
+
   $("missing-back")?.addEventListener("click", () => goTo("#/"));
   $("missing-speak")?.addEventListener("click", () => {
     Speech.speak([{ text: "Tap the question mark to fill the missing number!", lang: "english" }]);
@@ -3260,6 +4523,7 @@ function wireEvents() {
   const miniInk = $("mini-ink");
   if (miniInk) {
     miniInk.addEventListener("pointerdown", (e) => {
+      if (isPalmTouch(e)) return;
       if (miniState.activePointer !== null || (e.pointerType === "mouse" && e.button !== 0)) return;
       const rect = miniInk.getBoundingClientRect();
       e.preventDefault();

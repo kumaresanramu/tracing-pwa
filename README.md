@@ -80,3 +80,26 @@ The repo includes `netlify.toml`, which sets no build command and publishes the 
 3. The app is published at `https://<user>.github.io/trace-and-learn/`.
 
 All paths in the app are relative (`./style.css`, `./sw.js`, `./manifest.json`), and routes use the URL hash (`#/set/numbers/42`). The same files therefore work from a sub-path on GitHub Pages and from the root on Netlify without any changes.
+
+## v2 Features & Routes
+
+Trace & Learn v2 adds workbook activities, stroke-order guidance, child profiles, and parent controls while remaining plain HTML/CSS/vanilla JS with zero build step and relative paths only:
+
+| Route | Screen | Description |
+| --- | --- | --- |
+| `#/profiles` | Profile picker | Choose active child (shown automatically when 2+ profiles exist) |
+| `#/parent` | Parent area | Random sum gate (`3..9` keypad, 30s lock after 3 fails), profile management (max 4), activity toggles, per-profile reset, sound toggle, Stroke review & Tamil authoring tools |
+| `#/row/<setId>/<index>` | Trace a row | Guide + 5 fading dotted copies (5th freehand) with per-copy scoring |
+| `#/write/<setId>/<index>` | Write on lines | Four-line Latin writing mode (3 stages), letter families (`descenders`, `ascenders`, `xheight`, `caps`, `digits`), path & band scoring, and pre-writing shapes (`#/write/shapes/<index>`) |
+| `#/missing` | Missing numbers | Caterpillar sequences (`0–10`, `0–20`, `0–100`, `By 2s`, `By 5s`, `By 10s`) with shared digit mini-board |
+| `#/colour` | Colour by number | 11 inline SVG pictures grouped Easy / Medium / Harder |
+| `#/match` | Sound match | 8-round English & Tamil first-grapheme listening quiz (with visual hint fallback when no Tamil voice is installed) |
+| `#/stickers` | Stickers | Magic reveal inline SVG pictures (`ceil(starred × pieces / setSize)`, last piece on completion) and large sticker preview modal |
+| `#/count` | Count & write | 1–20 emoji in rows of 5, speech-synced **Count with me**, shared digit mini-board |
+| `#/patterns` | Patterns & shapes | AB/ABB/AAB/ABC/growing patterns + 6 pre-writing shapes |
+| `#/review` | Stroke review | Inspect all 62 Latin glyphs with numbered strokes and arrows |
+| `#/author` | Author tool | Parent-gated recorder for Tamil vowel strokes (`traceLearn.authored.v1`) |
+
+`app.js` sections: `1. CONFIGURATION`, `2. CONTENT DATA`, `3. HELPERS`, `4. SPEECH`, `5. ROUTING & SCREENS`, `6. CANVAS`, `7. SCORING` (`ScoringCore` DOM-free core), `8. PROFILES`, `9. ACTIVITIES`, `10. STARTUP`.
+
+Palm rejection (`PALM_REJECTION`) ignores wide touch contacts and palm touches while a stylus/pen pointer is active.

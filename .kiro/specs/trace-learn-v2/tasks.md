@@ -132,7 +132,7 @@
   - Verify: writing the right digit in a blank fills it with a happy pop; writing a wrong-but-well-formed digit (e.g. 6 when 7 expected) is rejected gently; sloppy-but-right traces still accept at 1 star.
   - _Requirements: R3.3_
 
-- [ ] 19. Skip-counting levels
+- [x] 19. Skip-counting levels
   - Files: `app.js` (`MISSING_LEVELS` gains by-2s, 5s, 10s), `sw.js`.
   - What to do: Skip-counting levels (by 2s, 5s, 10s) shown after the 0–100 level (confirm placement in parent settings).
   - Verify: by-2s shows 0,2,4…; blanks still solvable from neighbours; skip levels shown after the 0–100 level (confirm placement in parent settings).
@@ -142,13 +142,13 @@
 
 ## Phase 6: R4 colour by number
 
-- [ ] 20. Picture data + picker
+- [x] 20. Picture data + picker
   - Files: `app.js` (`COLOUR_PICTURES` with sun, beach ball, house; `COLOUR_PALETTE`), `sw.js`.
   - What to do: Three picture tiles with emoji render on `#/colour`; no network requests (inline SVG only).
   - Verify: three picture tiles with emoji render on `#/colour`; no network requests appear in DevTools (inline SVG only).
   - _Requirements: R4.5_
 
-- [ ] 21. Colouring interaction + completion
+- [x] 21. Colouring interaction + completion
   - Files: `index.html` (`#screen-colour`), `style.css` (swatches ≥48px), `app.js` (section 9 ACTIVITIES; legend of used numbers, per-region tap to fill with the number's colour, re-tap changes, completion check with sparkle + message), `sw.js`. Register in ACTIVITIES.
   - What to do: Tapping a "2" region fills yellow everywhere that region is; filling all regions to match the code triggers the star; a wrong colour can be corrected by re-tapping.
   - Verify: tapping a "2" region fills yellow everywhere that region is; filling all regions to match the code triggers the star; a wrong colour can be corrected by re-tapping; works offline.
@@ -158,13 +158,13 @@
 
 ## Phase 7: R8 sound and word match
 
-- [ ] 22. Sound and word match (English)
+- [x] 22. Sound and word match (English)
   - Files: `index.html` (`#screen-match`), `style.css` (tiles ≥72px), `app.js` (section 9 ACTIVITIES; route `#/match`; rounds generated from `LETTER_WORDS` — Speech says "Capital A" or "A for Apple"; three letter tiles, one correct; eight rounds; stars under per-profile `match` key), `sw.js`. Register in ACTIVITIES.
   - What to do: With sound off, the prompt shows visually (word + emoji). Correct tile pops star and advances; wrong tiles shake gently.
   - Verify: the prompt is spoken clearly; the correct tile pops a star; wrong tiles shake gently; the visual prompt appears with sound off; eight rounds end in a total.
   - _Requirements: R8.1, R8.2, R8.3, R8.5, R5.7_
 
-- [ ] 23. Tamil first-letter variant
+- [x] 23. Tamil first-letter variant
   - Files: `app.js` (`firstGrapheme(word)` that never splits a conjunct; Tamil rounds read a `TAMIL_WORDS` entry, then ask for its first letter), `sw.js`.
   - What to do: அம்மா asks for அ; the three tiles show whole graphemes; with no Tamil voice, the English meaning is spoken.
   - Verify: அம்மா asks for அ; the three tiles show whole graphemes; with no Tamil voice on the device, the English meaning is spoken and the tiles still work.
@@ -174,13 +174,13 @@
 
 ## Phase 8: R9 magic reveal
 
-- [ ] 24. Reveal layer
+- [x] 24. Reveal layer
   - Files: `app.js` (`REVEAL_PICTURES` data, one per letter/number set; on a check with ≥1 star one region pops in; piece index derived from progress, no new storage), `sw.js`.
-  - What to do: Earning a star on a capital letter reveals the next piece; pieces persist across reload; no new network requests. Piece count = floor(starredCount × regions / setSize); at least one piece per starred item when regions >= setSize.
+  - What to do: Earning a star on a capital letter reveals the next piece; pieces persist across reload; no new network requests. Piece count = ceil(starredCount × regions / setSize), capped at regions - 1 until the whole set is starred.
   - Verify: earning a star on a capital letter reveals the next piece; pieces persist across reload; DevTools shows no new network requests.
   - _Requirements: R9.1, R9.3, R9.4, R9.5_
 
-- [ ] 25. Sticker page
+- [x] 25. Sticker page
   - Files: `index.html` (`#screen-stickers`), `style.css`, `app.js` (section 9 ACTIVITIES; route `#/stickers`; completed set unlocks full picture and sticker tile; state per profile), `sw.js`. Register in ACTIVITIES.
   - What to do: Completing the last capital letter unlocks the picture; another profile sees only its own stickers.
   - Verify: completing the last capital letter unlocks the picture; another profile sees only its own stickers; the page works offline.
@@ -190,7 +190,7 @@
 
 ## Phase 9: R10 count and write
 
-- [ ] 26. Count and write
+- [x] 26. Count and write
   - Files: `index.html` (`#screen-count`), `style.css`, `app.js` (section 9 ACTIVITIES; route `#/count`; 1–20 emoji of one kind from `COUNTING_EMOJI`; "Count with me" reads the count via Speech; the R3 mini digit board receives the answer; 10–20 scored as whole strings), `sw.js`. Register in ACTIVITIES.
   - What to do: 7 fish with "7" written accepts; 13 with "13" accepts; "12" for 13 is gently rejected; counting-aloud matches the emoji.
   - Verify: 7 fish with "7" written accepts; 13 with "13" accepts; "12" for 13 is gently rejected; counting-aloud matches the emoji; works offline.
@@ -200,13 +200,13 @@
 
 ## Phase 10: R11 patterns and shapes
 
-- [ ] 27. Pattern completion
+- [x] 27. Pattern completion
   - Files: `index.html` (`#screen-patterns`), `style.css`, `app.js` (section 9 ACTIVITIES; route `#/patterns`; `PATTERN_DEFS` AB/ABB/AAB/ABC/growing; shape row with "?" and three answer tiles ≥48px; difficulty steps up every 3 solved), `sw.js`. Register in ACTIVITIES.
   - What to do: Red-blue-red-blue-? accepts red and rejects distractors; solved rounds advance; wrong taps shake gently; targets ≥48px.
   - Verify: red-blue-red-blue-? accepts red and rejects the distractors; solved rounds advance; wrong taps shake gently; targets are ≥48px.
   - _Requirements: R11.1, R11.2, R5.7_
 
-- [ ] 28. Pre-writing shapes
+- [x] 28. Pre-writing shapes
   - Files: `app.js` (`STROKE_DATA` gains "shape:circle", "shape:square", "shape:triangle", "shape:wave", "shape:zigzag", "shape:loops" authored in line space; traced on four-line board with `renderDottedGuide` and `pathScore`), `sw.js`.
   - What to do: Circle's dots sit between mid and base lines; well-traced circle earns 3 stars; wave shows ordered animation; shape list appears on patterns screen.
   - Verify: the circle's dots sit between the mid and base lines; a well-traced circle earns 3 stars; the wave shows an ordered animation; the shape list appears on the patterns screen.
@@ -216,13 +216,13 @@
 
 ## Phase 11: R6 final pass, docs
 
-- [ ] 29. Palm rejection
+- [x] 29. Palm rejection
   - Files: `app.js` (CONFIGURATION: `PALM_REJECTION`; `onPointerDown`/`onPointerMove` guard), `sw.js`.
   - What to do: While a pen pointer is active, ignore touch pointers with large contact area (palm); always ignore second pointers.
   - Verify: with a stylus, rest a palm on the canvas — no stray ink; with finger only, normal tracing is unaffected; mouse still works.
   - _Requirements: R6.3_
 
-- [ ] 30. Update AGENTS.md and README.md
+- [x] 30. Update AGENTS.md and README.md
   - Files: `.kiro/AGENTS.md`, `README.md`, `sw.js`.
   - What to do: Document new routes, numbered app.js sections (8 PROFILES, 9 ACTIVITIES, 10 STARTUP), the line-space STROKE_DATA frame, scoring split, activities, CACHE rule.
   - Verify: both files mention every new route.
